@@ -19,7 +19,7 @@ const links={}, joints={};
 const vector=(value,fallback='0 0 0')=>(value||fallback).trim().split(/\s+/).map(Number);
 function origin(object,element){if(!element)return;object.position.fromArray(vector(element.getAttribute('xyz')));const [r,p,y]=vector(element.getAttribute('rpy'));object.quaternion.setFromEuler(new THREE.Euler(r,p,y,'ZYX'));}
 try{
- const response=await fetch('/model/urdf/so101_new_calib.urdf');if(!response.ok)throw Error('모델 파일이 없습니다. python setup_viewer.py를 실행하세요.');
+ const response=await fetch('/model/urdf/so101_new_calib.urdf');if(!response.ok)throw Error('viewer/model/urdf/so101_new_calib.urdf 파일을 불러올 수 없습니다.');
  const xml=new DOMParser().parseFromString(await response.text(),'application/xml');if(xml.querySelector('parsererror'))throw Error('Invalid URDF');
  const loader=new STLLoader(), pending=[];
  for(const link of xml.querySelectorAll('robot > link')){

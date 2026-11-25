@@ -76,4 +76,4 @@ USB와 LeRobot 모터 제어를 사용하지 않습니다. 결과 화면은 `log
 URDF와 관절 매핑은 [LeLab](https://github.com/huggingface/leLab), 렌더링은
 [Three.js](https://github.com/mrdoob/three.js)를 사용합니다. 다운로드 버전은 `viewer/assets-version.json`,
 라이선스는 `viewer/LELAB-LICENSE.txt`와 `viewer/vendor/LICENSE.txt`에 있습니다.
-모델과 JavaScript는 로컬에서 제공됩니다. 파일이 없는 경우 `python setup_viewer.py`로 준비합니다.
+모델과 JavaScript는 로컬에서 제공됩니다.
