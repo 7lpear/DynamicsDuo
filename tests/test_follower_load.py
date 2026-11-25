@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from follower_demo import NAMES, make_load_plan, run_demo, check_servo_health
 from follower_load import GravityModel, normalized
-from test_follower_demo import Bus
+from tests.test_follower_demo import Bus
 
 
 class Tests(unittest.TestCase):

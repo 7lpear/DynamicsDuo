@@ -1,4 +1,33 @@
-# SO-101 흰 돌 시연 녹화·재생과 SmolVLA 학습
+# SO-101 시연 녹화와 SmolVLA
+
+## Windows 검은 큐브 시연
+
+저장소 루트에서 PowerShell을 엽니다. 녹화 노트북은 Python 3.12의 `gomoku-vla` 환경과 LeRobot 0.7.0을 사용합니다. 새 환경에는 `lerobot[smolvla,core_scripts,feetech]==0.7.0`과 `cv2-enumerate-cameras==1.4.0`이 필요합니다.
+
+모델 ZIP을 처음 받았을 때 한 번 압축을 풉니다.
+
+```powershell
+Expand-Archive -LiteralPath "$env:USERPROFILE\Downloads\gomoku_black_cube_99_smolvla.zip" -DestinationPath ".\smolvla\exports\black_cube_99_received"
+```
+
+`pretrained_model` 아래의 가중치, 전·후처리 파일과 토크나이저를 함께 사용합니다. 기본 연결은 팔로워 `COM12`, 보정 ID `gomoku_follower_v2`입니다. 카메라 순서는 C920, INNO1, INNO2이며 실행 시 DirectShow 번호를 조회합니다. 다른 PC나 USB 허브에서 녹화할 경우에는 두 INNO 카메라의 장치 경로를 [cameras.py](cameras.py)의 `USB_PATHS`에서 실제 배선에 맞춥니다.
+
+```powershell
+conda activate gomoku-vla
+python -m smolvla.rollout_3cam
+```
+
+프롬프트에 `/start`를 입력하면 20초간 시연하고, `/stop`을 입력하면 세션을 종료합니다. CPU에서 다음 동작을 계산하는 동안 팔이 멈칫하면 `python -m smolvla.rollout_3cam --rtc`로 시험할 수 있습니다. 이 설정은 모델 동작 6Hz, 보간 명령 30Hz, 실행 시간 45초를 목표로 합니다. 실제 제어 주기는 시연 후 출력되는 cadence 요약에서 확인합니다.
+
+새 시연을 녹화하려면 리더 `COM13`을 함께 연결한 뒤 아래 명령을 사용합니다. 준비 상태에서 `S`로 시작하고 `N`으로 저장, `R`로 해당 회차 폐기, `Q`로 종료합니다.
+
+```powershell
+python smolvla/record_3cam.py --episodes 20
+```
+
+카메라 한 대의 번호만 확인하려면 `python -m smolvla.cameras c920`을 실행합니다. `inno1`, `inno2`도 같은 방식으로 조회합니다.
+
+## 흰 돌 시연과 기존 데이터
 
 Mac에서 리더암으로 흰 돌 집기 동작을 녹화하고, 팔로워암으로 저장된 동작을 재생하는 안내입니다.
 로봇 연결·보정, 카메라 원격 조작, 녹화·재생과 데이터 준비 이후에 SmolVLA를 미세조정하는 순서를 설명합니다.

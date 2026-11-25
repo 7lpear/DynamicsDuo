@@ -1,9 +1,20 @@
 # DynamicsDuo
 2026-2 Hongik Challenge
 
-SO-101 로봇 제어 실험과 C920/C920e 기반 9×9 오목판 비전 프로젝트.
+SO-101 로봇팔의 검은 큐브 배치 시연과 C920/C920e 기반 9×9 오목판 비전 프로젝트입니다.
 
-## 환경과 실행
+## Windows에서 검은 큐브 모델 시연
+
+3대의 카메라로 녹화한 99회 시연을 사용해 SmolVLA를 학습했습니다. 작업은 검은 큐브를 8×8 보드의 왼쪽에서 두 번째 열, 위에서 두 번째 행에 놓는 것입니다.
+
+```powershell
+conda activate gomoku-vla
+python -m smolvla.rollout_3cam
+```
+
+팔로워와 카메라를 녹화 때 위치에 두고 대화형 프롬프트에서 `/start`를 입력하면 팔이 움직입니다. 모델 ZIP 준비, 3대 카메라 녹화와 CPU 추론 옵션은 [Windows 검은 큐브 시연 안내](smolvla/README.md#windows-검은-큐브-시연)에 있습니다.
+
+## 오목판 비전 환경과 실행
 
 Windows PowerShell / Conda `so-arm-101` 환경을 사용합니다.
 
@@ -26,6 +37,34 @@ python calibrate_board.py captures/새로저장한빈판사진.png
 
 동봉한 calibration/board.json은 샘플 사진의 보정값입니다. 다른 설치에 그대로 적용하지 마세요.
 
+## 기본 텔레오퍼레이션 (Windows)
+
+리더암의 움직임을 팔로워암이 따라가게 하려면 PowerShell에서 아래 명령을 실행합니다.
+실행하면 팔로워, 리더 순서로 COM 번호를 묻습니다. 현재 노트북 배선은 팔로워 `COM12`, 리더 `COM13`이므로 `12`와 `13`을 차례로 입력하세요.
+실행 전 LeLab 등 해당 COM 포트를 사용하는 다른 프로그램의 연결을 중지합니다.
+
+```powershell
+conda activate gomoku-vla
+python teleoperate.py
+```
+
+현재 배선에서 보정값을 읽어 비교하려면 `python teleoperate.py --follower 12 --leader 13 --check-only`로 실행합니다. 점검 후 원격 조작은 `python teleoperate.py --follower 12 --leader 13`으로 시작합니다.
+
+종료는 `Ctrl+C`입니다. 이 명령은 카메라 표시나 녹화 없이 기본 원격 조작만 실행합니다.
+`teleoperate.py`는 두 암의 저장된 보정값과 모터 설정이 일치하는지 먼저 확인합니다.
+일치하지 않을 때는 기존 파일이 실제로 연결한 두 암의 보정 파일인지 확인하세요.
+같은 암이 맞다면 팔로워를 받친 상태에서 아래 명령으로 저장된 값을 모터에 다시 적용합니다.
+새 보정을 측정하지 않으며, 적용과 검증이 끝나면 종료합니다. 이후 위의 기본 명령으로 원격 조작을 시작합니다.
+
+```powershell
+python teleoperate.py --restore-saved-calibration
+```
+현재 Windows 녹화 설정은 팔로워 `gomoku_follower_v2`, 리더 `gomoku_leader` 보정 파일을 사용합니다. 이 ID는 각 암의 보정 파일을 가리키므로 COM 번호가 바뀌어도 유지합니다.
+다른 보정 ID로 설정한 암을 사용하는 경우에만 해당 ID로 변경하세요.
+다른 ID를 지정하려면 `--follower-id 기존팔로워ID --leader-id 기존리더ID`를 명령 뒤에 추가합니다.
+
+카메라를 함께 사용하거나 시연을 녹화하려면 [시연 녹화·재생 안내](smolvla/README.md)를 참고하세요.
+
 ## 주요 파일
 
 | 파일 | 기능 |
@@ -36,7 +75,6 @@ python calibrate_board.py captures/새로저장한빈판사진.png
 | board_calibration.py / detection_utils.py | 공통 보정과 탐지 후처리 |
 | detect_grounding_dino.py | 사진 한 장의 DINO 탐지 |
 | gomoku_vision/ | OpenCV 격자 자동 검출, 실시간 돌 유무·흑백 구분 |
-| experiments/ | YOLO·Moku 비교, 초기 방식, 파라미터 실험 |
 | test_follower_motion.py | SO-101 관절 확인과 동작 실험 |
 
 ## 문서와 현재 진행 상태
@@ -48,10 +86,8 @@ python calibrate_board.py captures/새로저장한빈판사진.png
 - [탐지 모델 비교 결과](detector_benchmark/REPORT.md)
 - [검증 이미지](detector_benchmark/validation_contact_sheet.png)
 - [로봇 동작과 제한 사항](MOTION_VIEWER.md)
-- [선택 실험 도구](experiments/README.md)
 
 실시간 실행과 사진 실행은 동일한 DinoDetector 엔진과 보정/후처리를 공유합니다.
-YOLO 비교에만 필요한 ultralytics는 experiments/requirements.txt로 분리했습니다.
 
 기존 DINO 경로에서 원통형 백돌은 `bottle cap.` 프롬프트와 돌 크기/중복 필터로 실험했습니다.
 개수 3개 제한은 없습니다. DINO 경로의 흑백 분류, 교점 배열 확정, 가림 처리는 후속 작업입니다.
@@ -61,20 +97,6 @@ YOLO 비교에만 필요한 ultralytics는 experiments/requirements.txt로 분�
 판·카메라 이동 후에는 격자와 빈 판 기준을 다시 설정해야 합니다.
 강화학습 에이전트 및 실제 로봇 착수 연결은 아직 구현하지 않았습니다.
 동일 배치에서 파생한 이미지의 성공은 새 배치나 실제 대국 성능을 보증하지 않습니다.
-
-## SmolVLA 학습이 필요한 이유
-
-녹화한 동작을 `lerobot-replay`로 재생하는 것은 저장된 관절 명령을 순서대로 실행하는 기능입니다.
-이 과정에서 모델 가중치는 학습되지 않으며, 돌 위치가 바뀌어도 새 동작을 판단하지 않습니다.
-
-카메라 영상과 작업 명령을 보고 로봇이 스스로 흰 돌을 집고 놓게 하려면,
-현재 로봇·카메라·보드 환경에서 수집한 성공 시연으로 SmolVLA를 미세조정하고 실제 성공률을 평가해야 합니다.
-흰 돌을 중앙에 놓는 성공 시연 18개를 준비했으며, 이 데이터로 첫 미세조정을 진행할 차례입니다.
-이전에 실행한 기본 모델 추론과 학습 1스텝은 실행 점검용이며, 작업을 학습한 완성 모델을 뜻하지 않습니다.
-
-진행 순서는 **시연 녹화 → 재생 점검 → 실패 데이터 제외 → SmolVLA 미세조정 → 모델 자율 실행·평가**입니다.
-학습 명령과 모델 저장 방법은 [SmolVLA 미세조정](smolvla/README.md#smolvla-미세조정)에 정리했습니다.
-특정 학습 컴퓨터의 설치 안내는 포함하지 않습니다.
 
 ## 샘플과 로컬 파일
 
@@ -90,18 +112,11 @@ SmolVLA 학습용 흰 돌 시연 18개는 별도 복사하며, 데이터와 모�
 python detect_grounding_dino.py captures/board_20261029_123855_712442.png --rectify --stone-filter
 ```
 
-## Git 작업
+## 테스트
 
 하드웨어 없이 회귀 테스트를 실행할 수 있습니다.
 
 ```powershell
-python -m unittest test_vision test_follower_demo test_follower_load test_motion_viewer
-```
-
-```powershell
-git pull --ff-only
-git status
-git add 수정한파일
-git commit -m "변경 내용"
-git push origin main
+python -m unittest discover -s tests
+python -m unittest discover -s gomoku_vision
 ```

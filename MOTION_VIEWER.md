@@ -110,7 +110,6 @@ LeLab 자체 화면이 아닌 별도 로컬 뷰어이며, 공식 LeLab의 SO-101
 ## 로봇 없이 먼저 화면 확인
 
 ```powershell
-python setup_viewer.py  # 모델 파일이 이미 있으면 생략
 python test_follower_motion.py --simulate --duration 60
 ```
 
