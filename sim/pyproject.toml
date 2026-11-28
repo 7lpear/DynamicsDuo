@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "so101-gomoku-sim"
+version = "0.1.0"
+description = "MuJoCo workcell for SO-101 cube placement on an 8 by 8 Gomoku board"
+readme = "README.md"
+requires-python = ">=3.10"
+dynamic = ["dependencies"]
+
+[project.optional-dependencies]
+act = ["lerobot[training]==0.7.0"]
+
+[tool.setuptools]
+packages = ["sim"]
+package-dir = {sim = "."}
+include-package-data = false
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}
+
+[tool.setuptools.package-data]
+sim = [
+    "ACT_BASELINE.md",
+    "README.md",
+    "layout.json",
+    "assets/so101/urdf/*.urdf",
+    "assets/so101/meshes/*.stl",
+    "assets/so101/LICENSE",
+    "assets/so101/README.md",
+]

@@ -1,0 +1,5 @@
+mujoco==3.3.7
+glfw>=2.6
+numpy>=1.26,<3
+Pillow>=10
+av>=12

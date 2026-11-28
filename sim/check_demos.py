@@ -1,0 +1,114 @@
+"""Regression checks for synchronized recording, replay and placement scoring."""
+
+from fractions import Fraction
+from collections import Counter
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+import av
+import mujoco
+import numpy as np
+
+from .control import FPS, SampledTeacher, run_actions
+from .collect_act import plan
+from .demos import CAMERAS, initial_scene, new_run, record, replay, restore
+from .game import CELLS
+from .scoring import PlacementJudge
+
+
+class DemoChecks(unittest.TestCase):
+    def test_full_plan_balances_each_cell_and_keeps_scenes_together(self):
+        specs = plan("full", 8101)
+        self.assertEqual(specs, plan("full", 8101))
+        self.assertEqual(len({x["seed"] for x in specs}), len(specs))
+        for split, count in (("train", 3), ("validation", 1), ("test", 1)):
+            visits = Counter(t for x in specs if x["split"] == split for t in x["targets"])
+            self.assertEqual(visits, Counter(dict.fromkeys(CELLS, count)))
+        for spec in specs:
+            for target in spec["targets"]:
+                self.assertNotIn(target, spec["occupied"])
+                row, col = divmod(CELLS.index(target), 8)
+                distances = [max(abs(row - i // 8), abs(col - i % 8))
+                             for i, cell in enumerate(CELLS) if cell in spec["occupied"]]
+                if spec["kind"] == "neighbor":
+                    self.assertEqual(min(distances), 1)
+                elif spec["kind"] == "clear":
+                    self.assertGreaterEqual(min(distances), 2)
+
+    def test_seeded_fixture_records_realized_pose(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            model, initial = initial_scene(root, {}, seed=91, supply_mm=3, yaw_deg=5, arm_deg=2)
+            scene = json.loads((root / "scene.json").read_text())
+            data = restore(model, initial)
+            np.testing.assert_array_equal(data.joint("stone_free").qpos,
+                                          scene["supply_pose_xyz_m_quat_wxyz"])
+            np.testing.assert_array_equal(data.ctrl, scene["initial_joint_rad"])
+            self.assertTrue(np.any(data.ctrl != model.key_ctrl[0]))
+            self.assertLessEqual(np.abs(data.ctrl - model.key_ctrl[0]).max(), np.deg2rad(2))
+
+    def test_batch_is_published_only_on_completion(self):
+        with TemporaryDirectory() as tmp:
+            destination = Path(tmp) / "batch"
+            with self.assertRaises(RuntimeError):
+                with new_run(destination) as staging:
+                    (staging / "incomplete").touch()
+                    raise RuntimeError("interrupted")
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+            with new_run(destination) as staging:
+                (staging / "complete").touch()
+            with self.assertRaises(ValueError):
+                with new_run(destination):
+                    self.fail("A new batch must not replace a recording")
+            self.assertTrue((destination / "complete").exists())
+
+    def test_record_and_replay_without_teacher(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            occupied = {"D4": "black"}
+            model, initial = initial_scene(root, occupied)
+            # A short non-placing sequence exercises the real video, file and
+            # physics interfaces while also checking that a failure is retained.
+            data = restore(model, initial)
+            actions = np.tile(data.ctrl, (3, 1))
+            actions[:, 0] += [.01, .02, .03]
+            with patch.object(SampledTeacher, "motion_frames", return_value=iter(actions)):
+                result = record(root, model, initial, occupied, "B2")
+            self.assertEqual(result["status"], "grasp_failed")
+            directory = root / "B2"
+            with np.load(directory / "trajectory.npz") as trajectory:
+                np.testing.assert_array_equal(trajectory["state_rad"][0], data.qpos[:6])
+                np.testing.assert_array_equal(trajectory["action_rad"], actions)
+                np.testing.assert_allclose(trajectory["time_s"], [0, .034, .066], atol=1e-10)
+                np.testing.assert_allclose(trajectory["goal_xy"], np.full((3, 2), -5 / 7))
+            for camera in CAMERAS:
+                with av.open(str(directory / f"{camera}.mp4")) as video:
+                    stamps = [frame.pts * frame.time_base for frame in video.decode(video=0)]
+                self.assertEqual(stamps, [Fraction(i, FPS) for i in range(3)])
+            with patch.object(SampledTeacher, "motion_frames", side_effect=AssertionError):
+                report = replay(directory)
+            self.assertTrue(report["matches_recording"], report)
+            self.assertEqual(report["result"], result)
+
+    def test_judge_detects_wrong_target_and_disturbed_neighbor(self):
+        with TemporaryDirectory() as tmp:
+            occupied = {"D4": "black"}
+            model, initial = initial_scene(Path(tmp), occupied)
+            data = restore(model, initial)
+            actions = SampledTeacher(model, data).motion_frames("G7", "stone")
+            self.assertTrue(run_actions(model, data, "G7", occupied, actions)["success"])
+            judge = PlacementJudge(model, data)
+            wrong = judge.result("B2", occupied, "stone", lifted=True)
+            self.assertEqual((wrong["success"], wrong["observed"]), (False, "G7"))
+            data.joint("at_D4_free").qpos[0] += .03
+            mujoco.mj_forward(model, data)
+            disturbed = judge.result("G7", occupied, "stone", lifted=True)
+            self.assertEqual(disturbed["status"], "previous_stone_displaced")
+            self.assertEqual(disturbed["displaced"], ["D4"])
+
+
+if __name__ == "__main__":
+    unittest.main()
