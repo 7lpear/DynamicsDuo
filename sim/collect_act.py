@@ -4,6 +4,7 @@ import argparse
 from concurrent.futures import ProcessPoolExecutor
 from fractions import Fraction
 import json
+from hashlib import sha256
 import filecmp
 import os
 from pathlib import Path
@@ -18,9 +19,12 @@ from .game import BOARD_SIZE, CELLS
 
 DEFAULT_ROOT = Path("outputs/mujoco/act_prep_tictactoe")
 DEFAULT_TARGET = "B2"
-FULL_SPLITS = ("train", "train", "train", "validation", "test")
 SINGLE_COUNTS = {"train": 50, "validation": 10, "test": 10}
 RECOVERY_COUNTS = {"train": 20}
+FULL_FOLDER = "full_50_20"
+FULL_BASIC_PER_CELL = SINGLE_COUNTS["train"]
+FULL_RECOVERY_PER_CELL = RECOVERY_COUNTS["train"]
+FULL_COUNTS = {"train": FULL_BASIC_PER_CELL + FULL_RECOVERY_PER_CELL, "test": 10}
 
 
 def board_for(target, kind, rng):
@@ -59,23 +63,29 @@ def plan(stage, seed, target=DEFAULT_TARGET):
                      occupied={}, targets=list(CELLS), supply_mm=3. * i, yaw_deg=5. * i, arm_deg=0.)
                 for i in range(2)]
     groups = []
-    for repeat, split in enumerate(FULL_SPLITS):
-        for index, cell in enumerate(CELLS):
-            scene_seed = seed + 100 + repeat * len(CELLS) + index
-            kind = ("empty", "clear", "neighbor")[(repeat if repeat < 3 else repeat + index) % 3]
-            if kind == "clear" and cell == DEFAULT_TARGET:
-                # Every other cell touches the center cell.
-                kind = "empty"
-            groups.append(dict(name=f"{split}-{repeat}-{index}", split=split, seed=scene_seed,
-                               kind=kind, targets=[cell], supply_mm=3., yaw_deg=5., arm_deg=2.,
-                               occupied=board_for(cell, kind, np.random.default_rng(scene_seed))))
+    for split, count in FULL_COUNTS.items():
+        for repeat in range(count):
+            is_recovery = split == "train" and repeat >= FULL_BASIC_PER_CELL
+            for index, cell in enumerate(CELLS):
+                scene_seed = seed + 100 + len(groups)
+                condition_offset = 0 if split == "train" else index + (split == "test")
+                kind = ("empty", "clear", "neighbor")[(repeat + condition_offset) % 3]
+                if is_recovery or (kind == "clear" and cell == DEFAULT_TARGET):
+                    kind = "empty"
+                spec = dict(name=f"full-{split}-{cell}-{repeat:02d}", split=split,
+                            seed=scene_seed, kind=kind, targets=[cell], supply_mm=3.,
+                            yaw_deg=5., arm_deg=0. if is_recovery else 2.,
+                            occupied=board_for(cell, kind, np.random.default_rng(scene_seed)))
+                if is_recovery:
+                    spec["recovery"] = ("offset", "displaced")[(repeat - FULL_BASIC_PER_CELL) % 2]
+                groups.append(spec)
     return groups
 
 
-def share_model_snapshot(root, folder):
-    """Hard-link identical empty-board models while keeping every episode path valid."""
+def share_model_snapshot(root, folder, snapshot="shared_scene.mjb"):
+    """Hard-link identical models while keeping every episode path valid."""
     model = folder / "scene.mjb"
-    shared = root / "shared_scene.mjb"
+    shared = root / snapshot
     try:
         os.link(model, shared)
     except FileExistsError:
@@ -107,6 +117,9 @@ def collect_group(job):
         raise ValueError(f"Existing scene has a different board size: {folder}. Choose a new --root.")
     if spec["name"].startswith(("single-", "recovery-")):
         share_model_snapshot(root, folder)
+    if spec["name"].startswith("full-"):
+        layout = json.dumps(occupied, sort_keys=True).encode()
+        share_model_snapshot(root, folder, f"shared_scene_{sha256(layout).hexdigest()}.mjb")
     model = mujoco.MjModel.from_binary_path(str(folder / "scene.mjb"))
     initial = np.load(folder / "initial_state.npy", allow_pickle=False)
     rows = []
@@ -119,8 +132,10 @@ def collect_group(job):
         report = replay(directory)
         if not report["matches_recording"]:
             raise ValueError(f"Replay failed: {directory}: {report}")
+        recovery_metadata = {"recovery": spec["recovery"]} if "recovery" in spec else {}
         rows.append(dict(scene=spec["name"], target=target, split=spec["split"], kind=spec["kind"],
                          seed=spec["seed"], frames=episode["frames"], replay_verified=True,
+                         **recovery_metadata,
                          **{k: v for k, v in report["result"].items() if k != "target"}))
     return rows
 
@@ -153,12 +168,16 @@ def check_pilot(root, rows):
 
 
 def collect(root, stage, seed, workers, target=DEFAULT_TARGET):
-    root = root / (f"{stage}_{target}" if stage in ("single", "recovery") else stage)
+    folder = f"{stage}_{target}" if stage in ("single", "recovery") else stage
+    root = root / (FULL_FOLDER if stage == "full" else folder)
     root.mkdir(parents=True, exist_ok=True)
     specs = plan(stage, seed, target)
-    if stage in ("single", "recovery"):
-        counts = SINGLE_COUNTS if stage == "single" else RECOVERY_COUNTS
-        profile = dict(stage=stage, targets=[target], counts_per_target=counts, seed=seed)
+    if stage != "pilot":
+        counts = {"single": SINGLE_COUNTS, "recovery": RECOVERY_COUNTS, "full": FULL_COUNTS}[stage]
+        profile = dict(stage=stage, targets=list(CELLS) if stage == "full" else [target],
+                       counts_per_target=counts, seed=seed)
+        if stage == "full":
+            profile["recovery_per_target"] = FULL_RECOVERY_PER_CELL
         profile_path = root / "plan.json"
         if profile_path.exists() and json.loads(profile_path.read_text()) != profile:
             raise ValueError(f"Existing collection plan differs: {profile_path}. Choose a new --root.")
@@ -198,7 +217,7 @@ def collect(root, stage, seed, workers, target=DEFAULT_TARGET):
 
 
 def status(root):
-    stages = [("pilot", 2 * len(CELLS)), ("full", len(FULL_SPLITS) * len(CELLS))]
+    stages = [("pilot", 2 * len(CELLS)), (FULL_FOLDER, sum(FULL_COUNTS.values()) * len(CELLS))]
     stages.extend((p.name, sum(SINGLE_COUNTS.values())) for p in sorted(root.glob("single_*")) if p.is_dir())
     stages.extend((p.name, RECOVERY_COUNTS["train"]) for p in sorted(root.glob("recovery_*")) if p.is_dir())
     for stage, expected in stages:

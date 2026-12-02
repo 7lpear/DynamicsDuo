@@ -136,6 +136,35 @@ python -m sim.act_rollout outputs/train/gomoku_act_B2_v1/checkpoints/010000/pret
 mjpython -m sim.act_rollout outputs/train/gomoku_act_B2_v1/checkpoints/010000/pretrained_model --root outputs/mujoco/act_prep_tictactoe --dataset outputs/mujoco/act_prep_tictactoe/lerobot_B2 --device mps --split test --targets B2 --watch --out outputs/mujoco/act_B2_test_watch
 ```
 
+### 집기 감지와 실행 중단 실험
+
+`--grasp-guard`는 시뮬레이션 전용이며 기본값은 `off`입니다. 모델 재학습 없이 기존 체크포인트에 적용합니다. 먼저 `observe`로 기존 ACT 행동을 바꾸지 않고 감지 결과를 확인하세요.
+
+```bash
+mjpython -m sim.act_rollout \
+  outputs/train/gomoku_act_B2_v1/checkpoints/010000/pretrained_model \
+  --root outputs/mujoco/act_prep_tictactoe \
+  --dataset outputs/mujoco/act_prep_tictactoe/lerobot_B2 \
+  --device mps --split validation --targets B2 --watch \
+  --grasp-guard observe \
+  --out "outputs/mujoco/act_B2_guard_observe_$(date +%Y%m%d_%H%M%S)"
+```
+
+감지기는 첫 닫기 동작만 검사합니다. 실제 그리퍼가 0.15 rad 이상 열린 뒤 목표가 0.02 rad 이하가 되면 최대 0.8초 동안 위치와 속도를 확인합니다. 충분히 닫으라는 명령(−0.06 rad 이하)에서 실제 각도가 목표보다 0.015 rad 이상 열려 있고 속도 절댓값이 0.1 rad/s 미만인 상태가 3틱 유지되면 집기를 추정하고 검사를 끝냅니다. 검사 종료 시 충분한 닫기 명령을 실제 위치가 ±0.006 rad 이내로 따라가고 속도도 안정된 상태가 3틱 유지됐다면 `empty_grasp`로 기록합니다. 그 외의 신호는 `inconclusive`로 기록합니다.
+
+기존 관찰 로그는 Python만으로 다시 판정할 수 있습니다. 실행 결과 폴더를 지정하세요. 초기 그리퍼 위치가 없는 이전 로그에는 녹화 당시의 값을 `--initial-position`으로 전달합니다.
+
+```bash
+python -m sim.replay_grasp_guard \
+  "outputs/mujoco/act_B2_guard_observe_YYYYMMDD_HHMMSS"
+```
+
+`--grasp-guard stop`은 첫 닫기 검사에서 `empty_grasp`가 검출됐을 때만 남은 행동을 취소하고 다음 장면으로 넘어갑니다. 검사 중에는 ACT의 행동을 그대로 실행합니다. 집기 추정 이후 운반 중 놓침은 검사 범위에서 제외합니다. `--teacher-prefix`와 함께 사용할 수 없습니다.
+
+`--grasp-guard retry`는 첫 시도에서 빈 그립이 감지되면 남은 명령을 취소하고, 실패한 자세에서 새 카메라 영상과 관절 상태로 ACT를 다시 실행합니다. 팔과 큐브의 상태는 그대로 이어지며, 그리퍼를 열거나 후퇴할 동작은 ACT가 새 관측에서 예측합니다. 재시도는 한 번이며, 두 번째에도 빈 그립이면 해당 장면을 종료합니다. `result.json`의 `grasp_guard.retries`와 각 시도의 그리퍼 로그로 재시도 여부를 확인할 수 있습니다.
+
+`result.json`의 배치 결과와 `lifted`는 시뮬레이터의 평가값입니다. 판정기에는 그리퍼 피드백만 전달합니다. 틱별 로그에 실제 각도, 속도, 목표 각도와 차이가 기록됩니다. 임계값은 시뮬레이션 초기값이며 실물에서는 빈 그립과 정상 그립을 측정해 보정해야 합니다. 걸림도 위치 차이를 만들 수 있어, 이 규칙은 물체를 들어 올렸다는 것까지 확인하지는 못합니다.
+
 ### 전체 9칸용 수집과 공통 데이터 형식
 
 ACT 데이터 변환·학습·평가에는 Python 3.12 이상과 LeRobot 0.7.0이 필요합니다. 저장소 루트에서는 `python -m pip install "./sim[act]"`, 이 폴더만 복사한 경우에는 `python -m pip install ".[act]"`로 같은 환경에 추가합니다. 데스크톱 대국 UI에는 Tk와 그래픽 세션이 필요합니다. 다음 명령은 물리 시범을 수집하고 LeRobot 데이터셋을 생성한 뒤 ACT 순전파까지 검사합니다.
@@ -149,13 +178,13 @@ python -m sim.act_data check
 
 다른 터미널에서 `python -m sim.collect_act status`를 실행하면 디스크에 저장된 성공·실패 시범 수와 마지막 저장 위치, LeRobot 변환 및 ACT 배치 검증 완료 여부를 확인할 수 있습니다.
 
-기본 결과 경로는 `outputs/mujoco/act_prep_tictactoe`입니다. 8×8 실험 결과는 기존 경로에 보관합니다. `pilot`은 두 가지 공급 자세에서 아홉 칸을 각각 시험합니다. `full`은 칸마다 별도의 초기 장면으로 학습용 세 시범과 검증·시험용 한 시범씩을 수집합니다. 학습 조건은 빈 판, 목표에서 두 칸 떨어진 곳에 돌이 있는 판, 목표 옆에 돌이 있는 판입니다. 중앙 칸은 모든 칸과 인접하므로 두 칸 떨어진 돌을 사용하는 조건에도 빈 판을 씁니다.
+기본 결과 경로는 `outputs/mujoco/act_prep_tictactoe`입니다. 8×8 실험 결과는 기존 경로에 보관합니다. `pilot`은 두 가지 공급 자세에서 아홉 칸을 각각 시험합니다. `full`은 칸마다 기본 학습 시범 50개, 복구 시범 20개, 시험 시범 10개를 수집합니다. 전체는 학습 630개와 시험 90개로 성공 시범 720개입니다. 복구 시범은 각 칸에 빈 판으로 두 종류를 10개씩 수집합니다. 기본 시범의 조건은 빈 판, 목표에서 두 칸 떨어진 곳에 돌이 있는 판, 목표 옆에 돌이 있는 판입니다. 중앙 칸은 모든 칸과 인접하므로 두 칸 떨어진 돌을 사용하는 조건에도 빈 판을 씁니다.
 
 기본 변동 범위는 공급 큐브의 X·Y 각 ±3 mm, 수직축 회전 ±5°, 팔 다섯 관절 각 ±2°입니다. 각 장면의 `condition.json`에는 목표와 시드, `scene.json`에는 실제 적용한 공급 자세와 관절값이 있습니다. 개별 녹화에도 예를 들어 `--seed 42 --supply-mm 3 --yaw-deg 5 --arm-deg 2`를 지정할 수 있습니다. 수집 명령을 다시 실행하면 완성된 에피소드를 재사용합니다. 실패 시범은 원인과 함께 원본에 남기고 같은 분할에서 보충합니다. 처음 세 번의 보충 시도에는 같은 돌 배치를 쓰고, 계속 실패하면 같은 난이도 조건에서 돌 배치도 다시 뽑습니다.
 
-`full/manifest.json`은 목표·초기 장면·재생 판정·성공 여부를 보관합니다. 원본 폴더에는 두 고정 카메라 영상과 30 Hz 관절 기록이 남습니다. `lerobot/train`, `lerobot/validation`, `lerobot/test`는 각각 독립적인 LeRobot v3 데이터셋입니다. 각 폴더의 `sources.json`이 데이터셋 에피소드 번호를 원본 폴더 및 시드와 연결합니다.
+`full_50_20/manifest.json`은 목표·초기 장면·재생 판정·성공 여부를 보관합니다. 원본 폴더에는 두 고정 카메라 영상과 30 Hz 관절 기록이 남습니다. `lerobot/train`과 `lerobot/test`는 각각 독립적인 LeRobot v3 데이터셋입니다. 각 폴더의 `sources.json`이 데이터셋 에피소드 번호를 원본 폴더 및 시드와 연결합니다.
 
-ACT 입력은 거치암·고정 기둥 영상과 `observation.state` 8개 값입니다. 앞 여섯 값은 라디안 단위 관절 상태이며, 마지막 두 값은 −1~+1 범위의 목표 열·행입니다. `action`은 동일 순서 여섯 관절의 라디안 목표입니다. `check`는 학습 분할 통계로 세 분할을 전처리하고, 에피소드 시작과 끝에서 30스텝 행동 묶음과 패딩을 검사합니다. ACT의 시각 인코더에는 torchvision의 ImageNet ResNet-18 초기 가중치를 사용하며, 행동 예측부는 새로 초기화합니다. CPU 순전파 결과는 `lerobot/act_check.json`에 기록합니다. 모델 가중치 갱신 횟수는 0입니다.
+ACT 입력은 거치암·고정 기둥 영상과 `observation.state` 8개 값입니다. 앞 여섯 값은 라디안 단위 관절 상태이며, 마지막 두 값은 −1~+1 범위의 목표 열·행입니다. `action`은 동일 순서 여섯 관절의 라디안 목표입니다. `check`는 학습 분할 통계로 각 분할을 전처리하고, 에피소드 시작과 끝에서 30스텝 행동 묶음과 패딩을 검사합니다. ACT의 시각 인코더에는 torchvision의 ImageNet ResNet-18 초기 가중치를 사용하며, 행동 예측부는 새로 초기화합니다. CPU 순전파 결과는 `lerobot/act_check.json`에 기록합니다. 모델 가중치 갱신 횟수는 0입니다.
 
 `lerobot/train_config.json`은 LeRobot 0.7.0의 학습 설정입니다. 데이터와 학습 저장 경로는 명령을 실행하는 작업 폴더 기준입니다. 초기 설정은 배치 4, 10,000스텝, 1,000스텝마다 체크포인트 저장이며 학습 결과는 `outputs/train/gomoku_act_v1`에 저장합니다. 아래 명령은 저장소 루트에서 실행합니다.
 
@@ -175,16 +204,16 @@ ACT 평가의 성공 기준은 **목표 칸 배치**입니다. 큐브 전체의 
 
 기존 시범의 재생 검증을 유지하기 위해 시범 수집·재생과 기본 IK 대국의 정밀 판정은 그대로 사용합니다. 기존 데이터와 모델을 다시 만들 필요 없이 ACT 평가를 새 출력 폴더로 실행하면 새 기준을 적용합니다. 이전 `result.json`은 자동 변경되지 않습니다. 판정 회귀 검사는 `python -m unittest sim.check_scoring -v`로 실행할 수 있습니다.
 
-프로젝트 루트의 `gomoku-vla` 환경에서 체크포인트의 `pretrained_model` 디렉터리를 지정합니다. 먼저 검증 좌표를 비교하고 모델을 고른 다음, 선택된 체크포인트에만 `--split test`를 사용합니다. `--targets`를 생략하면 해당 분할에 기록된 모든 장면을 시험합니다. `--out`에는 새 디렉터리를 지정합니다.
+프로젝트 루트의 `gomoku-vla` 환경에서 체크포인트의 `pretrained_model` 디렉터리를 지정합니다. 전체 9칸 데이터의 체크포인트는 `--split test`로 평가합니다. `--targets`를 생략하면 해당 분할에 기록된 모든 장면을 시험합니다. `--out`에는 새 디렉터리를 지정합니다.
 
 ```powershell
-python -m sim.act_rollout outputs/train/gomoku_act_v1/checkpoints/010000/pretrained_model --split validation --targets A1 B2 C3 --out outputs/mujoco/act_val_example
+python -m sim.act_rollout outputs/train/gomoku_act_v1/checkpoints/010000/pretrained_model --split test --out outputs/mujoco/act_full_test
 ```
 
 Apple Silicon Mac에서는 다음과 같이 MPS로 평가합니다. 창을 열지 않는 평가이므로 `python`을 사용합니다.
 
 ```bash
-python -m sim.act_rollout outputs/train/gomoku_act_v1/checkpoints/010000/pretrained_model --device mps --split validation --targets A1 B2 C3 --out outputs/mujoco/act_val_mac
+python -m sim.act_rollout outputs/train/gomoku_act_v1/checkpoints/010000/pretrained_model --device mps --split test --out outputs/mujoco/act_full_test_mac
 ```
 
 기본 장치는 CPU이며 `--device cuda`도 지원합니다. 요청한 GPU를 사용할 수 없으면 오류로 안내하므로 CPU를 쓰려면 `--device cpu`로 다시 실행합니다. 평가 결과의 `device`에 사용한 장치가 기록됩니다.
