@@ -12,7 +12,7 @@ import numpy as np
 
 from .collect_act import DEFAULT_ROOT, RECOVERY_COUNTS, SINGLE_COUNTS
 from .control import CHANNELS, FPS
-from .demos import CAMERAS, HEIGHT, WIDTH, goal_xy, new_run, replay, write_json
+from .demos import CAMERAS, HEIGHT, WIDTH, goal_xy, new_run, recorded_cells, replay, write_json
 from .game import CELLS
 
 
@@ -101,12 +101,14 @@ def export_split(source, output, rows):
         for index, row in enumerate(rows):
             target = row["target"]
             ep = scene_path(source, row) / target
+            scene = json.loads((ep.parent / "scene.json").read_text())
+            goal = goal_xy(target, recorded_cells(scene))
             task = f"Place the white cube in {target}."
             n = row["frames"]
             meta.save_episode_tasks([task])
             with np.load(ep / "trajectory.npz", allow_pickle=False) as tr:
                 if (tr["state_rad"].shape != (n, 6) or tr["action_rad"].shape != (n, 6) or
-                        tr["goal_xy"].shape != (n, 2) or not np.all(tr["goal_xy"] == goal_xy(target)) or
+                        tr["goal_xy"].shape != (n, 2) or not np.all(tr["goal_xy"] == goal) or
                         not np.allclose(tr["time_s"], np.arange(n) / FPS, atol=.00101, rtol=0)):
                     raise ValueError(f"Misaligned trajectory: {ep}")
                 data = {STATE: np.column_stack([tr["state_rad"], tr["goal_xy"]]).astype("float32"),
@@ -156,7 +158,11 @@ def export(source, destination):
             raise ValueError("Recovery is train-only. Use augment with the original single-target recordings.")
         validate_rows(source, rows, profile["counts_per_target"], profile["targets"])
     else:
-        validate_rows(source, rows, {"train": 3, "validation": 1, "test": 1})
+        cells = CELLS
+        if rows:
+            scene = json.loads((scene_path(source, rows[0]) / "scene.json").read_text())
+            cells = recorded_cells(scene)
+        validate_rows(source, rows, {"train": 3, "validation": 1, "test": 1}, cells)
     with new_run(destination) as staging:
         for split in SPLITS:
             export_split(source, staging / split, [r for r in rows if r["split"] == split])

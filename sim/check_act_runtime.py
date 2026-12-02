@@ -20,37 +20,37 @@ class ACTRuntimeChecks(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             rows = []
-            for spec in plan("single", 8101, "E5"):
+            for spec in plan("single", 8101, "B2"):
                 folder = root / spec["name"]
                 folder.mkdir()
                 (folder / "scene.json").write_text(json.dumps(dict(cameras=list(CAMERAS),
                     supply_pose_xyz_m_quat_wxyz=[spec["seed"]], initial_joint_rad=[0] * 6, occupied={})))
-                rows.append(dict(scene=spec["name"], split=spec["split"], target="E5", observed="E5",
+                rows.append(dict(scene=spec["name"], split=spec["split"], target="B2", observed="B2",
                                  success=True, replay_verified=True))
-            validate_rows(root, rows, SINGLE_COUNTS, ["E5"])
+            validate_rows(root, rows, SINGLE_COUNTS, ["B2"])
             with self.assertRaisesRegex(ValueError, "Incomplete cell coverage"):
-                validate_rows(root, rows[:-1], SINGLE_COUNTS, ["E5"])
+                validate_rows(root, rows[:-1], SINGLE_COUNTS, ["B2"])
             train_scene = root / rows[0]["scene"] / "scene.json"
             validation_scene = root / rows[50]["scene"] / "scene.json"
             validation_scene.write_text(train_scene.read_text())
             with self.assertRaisesRegex(ValueError, "shared across dataset splits"):
-                validate_rows(root, rows, SINGLE_COUNTS, ["E5"])
+                validate_rows(root, rows, SINGLE_COUNTS, ["B2"])
 
     def test_evaluation_accepts_ten_scenes_at_one_target_and_rejects_duplicates(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            dataset = root / "lerobot_E5"
+            dataset = root / "lerobot_B2"
             folder = dataset / "validation"
             folder.mkdir(parents=True)
-            rows = [dict(scene=f"validation-{i}", target="E5", source_stage="single_E5") for i in range(10)]
+            rows = [dict(scene=f"validation-{i}", target="B2", source_stage="single_B2") for i in range(10)]
             path = folder / "sources.json"
             path.write_text(json.dumps(rows))
             with patch("sim.act_rollout.PlacementPolicy", side_effect=RuntimeError("policy loading reached")):
                 with self.assertRaisesRegex(RuntimeError, "policy loading reached"):
-                    evaluate(root, root / "checkpoint", "validation", ["E5"], "cpu", root / "result", dataset=dataset)
+                    evaluate(root, root / "checkpoint", "validation", ["B2"], "cpu", root / "result", dataset=dataset)
             path.write_text(json.dumps(rows + [rows[0]]))
             with self.assertRaisesRegex(ValueError, "distinct held-out scenes"):
-                evaluate(root, root / "checkpoint", "validation", ["E5"], "cpu", root / "result", dataset=dataset)
+                evaluate(root, root / "checkpoint", "validation", ["B2"], "cpu", root / "result", dataset=dataset)
 
     def test_wrist_camera_checkpoint_is_rejected_before_weights_load(self):
         old_config = SimpleNamespace(type="act", temporal_ensemble_coeff=None,
@@ -73,16 +73,16 @@ class ACTRuntimeChecks(unittest.TestCase):
     def test_cli_accepts_mps_and_passes_it_to_evaluation(self):
         with patch("sim.act_rollout.torch.backends.mps.is_available", return_value=True), \
                 patch("sim.act_rollout.evaluate") as evaluate:
-            main(["checkpoint", "--device", "mps", "--targets", "E5", "--out", "result"])
-        evaluate.assert_called_once_with(DEFAULT_ROOT, Path("checkpoint"), "validation", ["E5"],
+            main(["checkpoint", "--device", "mps", "--targets", "B2", "--out", "result"])
+        evaluate.assert_called_once_with(DEFAULT_ROOT, Path("checkpoint"), "validation", ["B2"],
                                          "mps", Path("result"), 0, dataset=None, watch=False)
 
     def test_cli_watch_uses_test_split_and_selected_dataset(self):
         with patch("sim.act_rollout.evaluate") as evaluate:
-            main(["checkpoint", "--split", "test", "--watch", "--targets", "E5",
-                  "--dataset", "lerobot_E5", "--out", "result"])
-        evaluate.assert_called_once_with(DEFAULT_ROOT, Path("checkpoint"), "test", ["E5"],
-                                         "cpu", Path("result"), 0, dataset=Path("lerobot_E5"), watch=True)
+            main(["checkpoint", "--split", "test", "--watch", "--targets", "B2",
+                  "--dataset", "lerobot_B2", "--out", "result"])
+        evaluate.assert_called_once_with(DEFAULT_ROOT, Path("checkpoint"), "test", ["B2"],
+                                         "cpu", Path("result"), 0, dataset=Path("lerobot_B2"), watch=True)
 
     def test_forward_check_can_reuse_config_after_training_output_exists(self):
         with TemporaryDirectory() as tmp:

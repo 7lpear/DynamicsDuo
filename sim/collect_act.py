@@ -13,45 +13,27 @@ import numpy as np
 import av
 
 from .demos import CAMERAS, FPS, HEIGHT, WIDTH, initial_scene, new_run, record, replay, write_json
-from .game import CELLS, Game
+from .game import BOARD_SIZE, CELLS
 
 
-DEFAULT_ROOT = Path("outputs/mujoco/act_prep_white_fixed")
-PILOT = ["A1", "H1", "A8", "H8", "A4", "H5", "D4", "E5"]
+DEFAULT_ROOT = Path("outputs/mujoco/act_prep_tictactoe")
+DEFAULT_TARGET = "B2"
+FULL_SPLITS = ("train", "train", "train", "validation", "test")
 SINGLE_COUNTS = {"train": 50, "validation": 10, "test": 10}
 RECOVERY_COUNTS = {"train": 20}
 
 
-def board_for(targets, kind, rng):
+def board_for(target, kind, rng):
     if kind == "empty":
         return {}
-    indices = np.array([divmod(CELLS.index(t), 8) for t in targets])
-    candidates = [c for c in CELLS if c not in targets]
-    distances = {c: np.abs(indices - divmod(CELLS.index(c), 8)).max(axis=1) for c in candidates}
-    far = [c for c in candidates if distances[c].min() >= 2]
-    if kind == "clear":
-        return Game(rng.choice(far, size=5, replace=False).tolist()).board
-    # Put a neighbor beside each target. Alternating colors and an unfinished
-    # position keep the board compatible with a white robot turn.
-    for _ in range(100):
-        neighbors = set()
-        for i in range(len(targets)):
-            near = [c for c in candidates if distances[c][i] == 1]
-            neighbors.add(str(rng.choice(near)))
-        moves = sorted(neighbors)
-        if len(moves) % 2 == 0:
-            moves.append(str(rng.choice(far)))
-        rng.shuffle(moves)
-        try:
-            game = Game(moves)
-        except ValueError:
-            continue
-        if not game.outcome:
-            return game.board
-    raise ValueError("Could not construct an unfinished neighboring board")
+    row, col = divmod(CELLS.index(target), BOARD_SIZE)
+    distance = 2 if kind == "clear" else 1
+    candidates = [cell for i, cell in enumerate(CELLS)
+                  if max(abs(i // BOARD_SIZE - row), abs(i % BOARD_SIZE - col)) == distance]
+    return {str(rng.choice(candidates)): "black"}
 
 
-def plan(stage, seed, target="E5"):
+def plan(stage, seed, target=DEFAULT_TARGET):
     if stage == "recovery":
         if target not in CELLS:
             raise ValueError(f"Unknown target: {target}")
@@ -74,17 +56,19 @@ def plan(stage, seed, target="E5"):
         # The arm and board are identical between these groups. Only the
         # supply pose changes, while goals vary within both groups.
         return [dict(name=f"pilot-{i}", split="pilot", seed=seed + i, kind="empty",
-                     occupied={}, targets=PILOT, supply_mm=3. * i, yaw_deg=5. * i, arm_deg=0.)
+                     occupied={}, targets=list(CELLS), supply_mm=3. * i, yaw_deg=5. * i, arm_deg=0.)
                 for i in range(2)]
     groups = []
-    for repeat, split in enumerate(("train", "train", "train", "validation", "test")):
-        for index in range(8):
-            targets = list(CELLS[8 * index:8 * index + 8] if repeat % 2 == 0 else CELLS[index::8])
-            scene_seed = seed + 100 + repeat * 8 + index
+    for repeat, split in enumerate(FULL_SPLITS):
+        for index, cell in enumerate(CELLS):
+            scene_seed = seed + 100 + repeat * len(CELLS) + index
             kind = ("empty", "clear", "neighbor")[(repeat if repeat < 3 else repeat + index) % 3]
+            if kind == "clear" and cell == DEFAULT_TARGET:
+                # Every other cell touches the center cell.
+                kind = "empty"
             groups.append(dict(name=f"{split}-{repeat}-{index}", split=split, seed=scene_seed,
-                               kind=kind, targets=targets, supply_mm=3., yaw_deg=5., arm_deg=2.,
-                               occupied=board_for(targets, kind, np.random.default_rng(scene_seed))))
+                               kind=kind, targets=[cell], supply_mm=3., yaw_deg=5., arm_deg=2.,
+                               occupied=board_for(cell, kind, np.random.default_rng(scene_seed))))
     return groups
 
 
@@ -119,6 +103,8 @@ def collect_group(job):
     scene = json.loads((folder / "scene.json").read_text())
     if scene["cameras"] != list(CAMERAS):
         raise ValueError(f"Existing scene has a different camera setup: {folder}. Choose a new --root.")
+    if scene.get("board_size") != BOARD_SIZE:
+        raise ValueError(f"Existing scene has a different board size: {folder}. Choose a new --root.")
     if spec["name"].startswith(("single-", "recovery-")):
         share_model_snapshot(root, folder)
     model = mujoco.MjModel.from_binary_path(str(folder / "scene.mjb"))
@@ -166,7 +152,7 @@ def check_pilot(root, rows):
         raise ValueError("Pilot pair must change supply pose and preserve the initial arm pose")
 
 
-def collect(root, stage, seed, workers, target="E5"):
+def collect(root, stage, seed, workers, target=DEFAULT_TARGET):
     root = root / (f"{stage}_{target}" if stage in ("single", "recovery") else stage)
     root.mkdir(parents=True, exist_ok=True)
     specs = plan(stage, seed, target)
@@ -197,7 +183,7 @@ def collect(root, stage, seed, workers, target="E5"):
                     retry_seed = spec["seed"] + retry * 1000
                     occupied = spec["occupied"]
                     if retry > 3:
-                        occupied = board_for(spec["targets"], spec["kind"], np.random.default_rng(retry_seed))
+                        occupied = board_for(targets[0], spec["kind"], np.random.default_rng(retry_seed))
                     replacements.append((root, dict(spec, targets=targets,
                         name=f"{spec['name']}-retry{retry}", seed=retry_seed, occupied=occupied)))
             rows.extend(row for group in pool.map(collect_group, replacements) for row in group)
@@ -212,7 +198,7 @@ def collect(root, stage, seed, workers, target="E5"):
 
 
 def status(root):
-    stages = [("pilot", 16), ("full", 320)]
+    stages = [("pilot", 2 * len(CELLS)), ("full", len(FULL_SPLITS) * len(CELLS))]
     stages.extend((p.name, sum(SINGLE_COUNTS.values())) for p in sorted(root.glob("single_*")) if p.is_dir())
     stages.extend((p.name, RECOVERY_COUNTS["train"]) for p in sorted(root.glob("recovery_*")) if p.is_dir())
     for stage, expected in stages:
@@ -233,14 +219,15 @@ def status(root):
             dataset = root / f"lerobot_{stage.removeprefix('single_')}"
             print(f"  LeRobot export: {'ready' if (dataset / 'train_config.json').is_file() else 'pending'}")
     dataset = root / "lerobot"
-    print(f"64-cell LeRobot export: {'ready' if (dataset / 'train_config.json').is_file() else 'pending'}")
-    print(f"64-cell ACT batch check: {'ready' if (dataset / 'act_check.json').is_file() else 'pending'}")
+    print(f"{len(CELLS)}-cell LeRobot export: {'ready' if (dataset / 'train_config.json').is_file() else 'pending'}")
+    print(f"{len(CELLS)}-cell ACT batch check: {'ready' if (dataset / 'act_check.json').is_file() else 'pending'}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stage", choices=["pilot", "full", "single", "recovery", "status"])
-    parser.add_argument("--target", choices=CELLS, default="E5", help="Fixed target for single/recovery (default: E5)")
+    parser.add_argument("--target", choices=CELLS, default=DEFAULT_TARGET,
+                        help=f"Fixed target for single/recovery (default: {DEFAULT_TARGET})")
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
     parser.add_argument("--seed", type=int, default=8101)
     parser.add_argument("--workers", type=int, default=2)

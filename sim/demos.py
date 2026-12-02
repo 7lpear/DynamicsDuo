@@ -1,10 +1,11 @@
-"""Record, replay and score 8x8 cube placements without connecting hardware."""
+"""Record, replay and score cube placements without connecting hardware."""
 
 import argparse
 import csv
 from contextlib import ExitStack, contextmanager
 from fractions import Fraction
 import json
+from math import isqrt
 from pathlib import Path
 import shutil
 import time
@@ -15,8 +16,8 @@ import mujoco
 import numpy as np
 
 from .control import CHANNELS, FPS, RecoveryTeacher, SampledTeacher, run_actions
-from .game import CELLS, Game
-from .scene import CAMERAS, load_scene
+from .game import BOARD_SIZE, CELLS, COLUMNS, Game, cells_for
+from .scene import CAMERAS, board_cells, load_scene
 from .scoring import PlacementJudge
 
 
@@ -24,9 +25,15 @@ HEIGHT, WIDTH = 480, 640
 STATE_TYPE = mujoco.mjtState.mjSTATE_INTEGRATION
 
 
-def goal_xy(target):
-    row, col = divmod(CELLS.index(target), 8)
-    return np.array([col, row], dtype=float) * (2 / 7) - 1
+def goal_xy(target, cells=CELLS):
+    size = isqrt(len(cells))
+    row, col = divmod(cells.index(target), size)
+    return np.array([col, row], dtype=float) * (2 / (size - 1)) - 1
+
+
+def recorded_cells(scene):
+    """Read the grid size, including 8x8 recordings made before it was saved."""
+    return cells_for(scene.get("board_size", 8))
 
 
 def write_json(path, value):
@@ -102,7 +109,8 @@ def initial_scene(run, occupied, *, seed=0, supply_mm=0., yaw_deg=0., arm_deg=0.
         "supply_pose_xyz_m_quat_wxyz": cube_pose.tolist(),
         "initial_joint_rad": [float(data.joint("follower_" + n).qpos[0]) for n in CHANNELS],
         "occupied": occupied, "cameras": list(CAMERAS), "image_size_wh": [WIDTH, HEIGHT],
-        "goal_axes": ["column A=-1 through H=+1", "row 1=-1 through 8=+1"],
+        "board_size": BOARD_SIZE,
+        "goal_axes": [f"column A=-1 through {COLUMNS[-1]}=+1", f"row 1=-1 through {BOARD_SIZE}=+1"],
     })
     return model, state
 
@@ -170,7 +178,7 @@ class CameraRecorder:
                 video.mux(packet)
         np.savez_compressed(directory / "trajectory.npz", time_s=self.times,
                             state_rad=self.states, action_rad=self.actions,
-                            goal_xy=np.tile(goal_xy(target), (len(self.times), 1)))
+                            goal_xy=np.tile(goal_xy(target, board_cells(self.model)), (len(self.times), 1)))
 
 
 def record(run, model, initial, occupied, target, *, prefix_cache=None):
@@ -215,7 +223,7 @@ def replay(directory, watch=False):
             times.shape != (shape[0],) or
             not all(np.isfinite(x).all() for x in (times, states, actions))):
         raise ValueError("Invalid recorded trajectory dimensions or values.")
-    if goals.shape != (shape[0], 2) or not np.all(goals == goal_xy(episode["target"])):
+    if goals.shape != (shape[0], 2) or not np.all(goals == goal_xy(episode["target"], board_cells(model))):
         raise ValueError("The recorded goal labels do not match the episode target.")
     max_error = 0.
     max_time_error = 0.
@@ -260,8 +268,8 @@ def replay(directory, watch=False):
 def sweep(run, model, initial, occupied):
     grid = []
     results = []
-    for row in range(8):
-        cells = CELLS[8 * row:8 * (row + 1)]
+    for row in range(BOARD_SIZE):
+        cells = CELLS[BOARD_SIZE * row:BOARD_SIZE * (row + 1)]
         statuses = []
         for target in cells:
             if target in occupied:
@@ -276,7 +284,7 @@ def sweep(run, model, initial, occupied):
         print(f"Row {row + 1}: {' '.join(statuses)}", flush=True)
     with (run / "board.csv").open("w", encoding="utf-8", newline="") as file:
         writer = csv.writer(file)
-        writer.writerow(["row", *"ABCDEFGH"])
+        writer.writerow(["row", *COLUMNS])
         writer.writerows(grid)
     with (run / "results.csv").open("w", encoding="utf-8", newline="") as file:
         writer = csv.DictWriter(file, fieldnames=["target", "observed", "success", "status",

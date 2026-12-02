@@ -18,7 +18,7 @@ from .act_data import STATE, VIEWS
 from .collect_act import DEFAULT_ROOT
 from .control import CHANNELS, run_actions
 from .demos import HEIGHT, WIDTH, goal_xy, new_run, restore, write_json
-from .game import CELLS
+from .scene import board_cells
 from .scoring import PlacementJudge
 
 
@@ -92,7 +92,8 @@ class PlacementPolicy:
     @torch.inference_mode()
     def commands(self, model, data, renderer, target):
         angles = [data.joint("follower_" + channel).qpos[0] for channel in CHANNELS]
-        observation = {STATE: torch.tensor([*angles, *goal_xy(target)], dtype=torch.float32)}
+        observation = {STATE: torch.tensor([*angles, *goal_xy(target, board_cells(model))],
+                                           dtype=torch.float32)}
         for camera in VIEWS:
             renderer.update_scene(data, camera=camera)
             rgb = torch.from_numpy(renderer.render()).permute(2, 0, 1).float() / 255
@@ -175,7 +176,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkpoint", type=Path)
     parser.add_argument("--split", choices=("validation", "test"), default="validation")
-    parser.add_argument("--targets", nargs="+", choices=CELLS)
+    parser.add_argument("--targets", nargs="+", metavar="CELL")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
     parser.add_argument("--dataset", type=Path, help="Exported dataset directory (default: ROOT/lerobot)")

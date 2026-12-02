@@ -15,7 +15,7 @@ import numpy as np
 from .control import FPS, SampledTeacher, run_actions
 from .collect_act import plan, share_model_snapshot
 from .demos import CAMERAS, initial_scene, new_run, record, replay, restore
-from .game import CELLS
+from .game import BOARD_SIZE, CELLS
 from .scoring import PlacementJudge
 
 
@@ -35,13 +35,13 @@ class DemoChecks(unittest.TestCase):
             self.assertEqual((folders[2] / "scene.mjb").read_bytes(), b"model-b")
 
     def test_single_target_plan_has_70_distinct_scenes_and_50_10_10_split(self):
-        specs = plan("single", 8101, "E5")
+        specs = plan("single", 8101, "B2")
         self.assertEqual(len(specs), 70)
         self.assertEqual(len({s["seed"] for s in specs}), 70)
         self.assertEqual(len({s["name"] for s in specs}), 70)
         self.assertEqual(Counter(s["split"] for s in specs), {"train": 50, "validation": 10, "test": 10})
-        self.assertTrue(all(s["targets"] == ["E5"] and not s["occupied"] for s in specs))
-        self.assertEqual(specs, plan("single", 8101, "E5"))
+        self.assertTrue(all(s["targets"] == ["B2"] and not s["occupied"] for s in specs))
+        self.assertEqual(specs, plan("single", 8101))
 
     def test_full_plan_balances_each_cell_and_keeps_scenes_together(self):
         specs = plan("full", 8101)
@@ -53,8 +53,8 @@ class DemoChecks(unittest.TestCase):
         for spec in specs:
             for target in spec["targets"]:
                 self.assertNotIn(target, spec["occupied"])
-                row, col = divmod(CELLS.index(target), 8)
-                distances = [max(abs(row - i // 8), abs(col - i % 8))
+                row, col = divmod(CELLS.index(target), BOARD_SIZE)
+                distances = [max(abs(row - i // BOARD_SIZE), abs(col - i % BOARD_SIZE))
                              for i, cell in enumerate(CELLS) if cell in spec["occupied"]]
                 if spec["kind"] == "neighbor":
                     self.assertEqual(min(distances), 1)
@@ -91,7 +91,7 @@ class DemoChecks(unittest.TestCase):
     def test_record_and_replay_without_teacher(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            occupied = {"D4": "black"}
+            occupied = {"A1": "black"}
             model, initial = initial_scene(root, occupied)
             # A short non-placing sequence exercises the real video, file and
             # physics interfaces while also checking that a failure is retained.
@@ -106,7 +106,7 @@ class DemoChecks(unittest.TestCase):
                 np.testing.assert_array_equal(trajectory["state_rad"][0], data.qpos[:6])
                 np.testing.assert_array_equal(trajectory["action_rad"], actions)
                 np.testing.assert_allclose(trajectory["time_s"], [0, .034, .066], atol=1e-10)
-                np.testing.assert_allclose(trajectory["goal_xy"], np.full((3, 2), -5 / 7))
+                np.testing.assert_array_equal(trajectory["goal_xy"], np.zeros((3, 2)))
             for camera in CAMERAS:
                 with av.open(str(directory / f"{camera}.mp4")) as video:
                     stamps = [frame.pts * frame.time_base for frame in video.decode(video=0)]
@@ -118,19 +118,19 @@ class DemoChecks(unittest.TestCase):
 
     def test_judge_detects_wrong_target_and_disturbed_neighbor(self):
         with TemporaryDirectory() as tmp:
-            occupied = {"D4": "black"}
+            occupied = {"B3": "black"}
             model, initial = initial_scene(Path(tmp), occupied)
             data = restore(model, initial)
-            actions = SampledTeacher(model, data).motion_frames("G7", "stone")
-            self.assertTrue(run_actions(model, data, "G7", occupied, actions)["success"])
+            actions = SampledTeacher(model, data).motion_frames("C3", "stone")
+            self.assertTrue(run_actions(model, data, "C3", occupied, actions)["success"])
             judge = PlacementJudge(model, data)
             wrong = judge.result("B2", occupied, "stone", lifted=True)
-            self.assertEqual((wrong["success"], wrong["observed"]), (False, "G7"))
-            data.joint("at_D4_free").qpos[0] += .03
+            self.assertEqual((wrong["success"], wrong["observed"]), (False, "C3"))
+            data.joint("at_B3_free").qpos[0] += .03
             mujoco.mj_forward(model, data)
-            disturbed = judge.result("G7", occupied, "stone", lifted=True)
+            disturbed = judge.result("C3", occupied, "stone", lifted=True)
             self.assertEqual(disturbed["status"], "previous_stone_displaced")
-            self.assertEqual(disturbed["displaced"], ["D4"])
+            self.assertEqual(disturbed["displaced"], ["B3"])
 
 
 if __name__ == "__main__":
