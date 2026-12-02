@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from .game import CELLS
+from .scene import board_cells
 
 
 class PlacementJudge:
@@ -12,7 +12,8 @@ class PlacementJudge:
         self.criterion = criterion
         self.model = model
         self.data = data
-        self.centers = np.array([data.site(cell).xpos.copy() for cell in CELLS])
+        self.cells = board_cells(model)
+        self.centers = np.array([data.site(cell).xpos.copy() for cell in self.cells])
         self.half_cell = np.array([np.diff(np.unique(self.centers[:, axis])).min() / 2 for axis in (0, 1)])
         self.fingers = {model.body("follower_gripper").id, model.body("follower_jaw").id}
         self.floor = model.geom("pocket_floor").id
@@ -51,7 +52,7 @@ class PlacementJudge:
                                   half_extent[:2] <= self.half_cell))
         rest_z = self.centers[index, 2] + self.model.geom(stone).size[2]
         velocity = self.data.joint(stone + "_free").qvel
-        return {"nearest": CELLS[index], "nearest_error_mm": float(1000 * distances[index]),
+        return {"nearest": self.cells[index], "nearest_error_mm": float(1000 * distances[index]),
                 "height_error_mm": float(1000 * (center[2] - rest_z)),
                 "within_cell": within_cell,
                 "floor_contact": self.floor in self.contacts(stone),

@@ -8,7 +8,7 @@ from .scene import DEFAULT_LAYOUT, load_scene
 
 
 def main():
-    parser = ArgumentParser(description="SO-101 Gomoku MuJoCo workcell")
+    parser = ArgumentParser(description="SO-101 tic-tac-toe MuJoCo workcell")
     parser.add_argument("--layout", type=Path, default=DEFAULT_LAYOUT)
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--render", type=Path, metavar="DIRECTORY",

@@ -14,6 +14,13 @@ from .arms import add_follower, numbers
 
 DEFAULT_LAYOUT = Path(__file__).with_name("layout.json")
 CAMERAS = ("camera1", "camera3")
+BOARD_SITE_GROUP = 4
+
+
+def board_cells(model):
+    """Return the playable sites in the model's row-major order."""
+    return tuple(model.site(i).name for i in range(model.nsite)
+                 if model.site_group[i] == BOARD_SITE_GROUP)
 
 
 def metres(values):
@@ -75,7 +82,8 @@ def add_board(world, assets, board):
                 ET.SubElement(world, "geom", type="mesh", mesh=f"rim_{i}",
                               pos=numbers([x, y, floor]), **hidden)
             ET.SubElement(world, "site", name=f"{chr(65+col)}{row}",
-                          pos=numbers([x, y, thickness-depth]), size=".001", group="4")
+                          pos=numbers([x, y, thickness-depth]), size=".001",
+                          group=str(BOARD_SITE_GROUP))
     return image.getvalue()
 
 
@@ -128,7 +136,7 @@ def load_scene(layout=DEFAULT_LAYOUT, *, occupied=None, stone_color="black",
                reserve_cubes=False):
     cfg = json.loads(layout.read_text(encoding="utf-8"))
     count = cfg["board"]["count"]
-    root = ET.Element("mujoco", model=f"SO-101 Gomoku {count}x{count}")
+    root = ET.Element("mujoco", model=f"SO-101 {count}x{count} board")
     ET.SubElement(root, "compiler", angle="radian", eulerseq="XYZ")
     option = ET.SubElement(root, "option", timestep=".002", integrator="implicitfast",
                            cone="elliptic")

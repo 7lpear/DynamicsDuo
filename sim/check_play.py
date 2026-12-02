@@ -13,56 +13,52 @@ from .scene import load_scene
 
 class GameChecks(unittest.TestCase):
     def test_choose_win_before_block(self):
-        game = Game("A4 A3 B4 B3 C4 C3 D4 D3".split())
-        self.assertEqual(game.choose_move(), "E4")
-        game.play("e4")
+        game = Game("A1 A2 B1 B2".split())
+        self.assertEqual(game.choose_move(), "C1")
+        game.play("c1")
         self.assertEqual(game.outcome, "black")
         with self.assertRaises(ValueError):
-            game.play("E3")
+            game.play("C2")
 
     def test_blocks_forced_win(self):
-        game = Game("H8 A2 F4 B2 D5 C2 G6 D2".split())
-        self.assertEqual(game.choose_move(), "E2")
+        game = Game("A1 B2 C3 C2".split())
+        self.assertEqual(game.choose_move(), "A2")
 
     def test_checks_all_four_directions(self):
-        for line in ("A3 B3 C3 D3 E3", "C1 C2 C3 C4 C5",
-                     "A1 B2 C3 D4 E5", "F2 E3 D4 C5 B6"):
-            game = Game()
-            for black, white in zip(line.split(), ["H1", "H2", "G1", "G2", None]):
-                game.play(black)
-                if white is not None:
-                    game.play(white)
-            self.assertEqual(game.outcome, "black")
+        for moves in ("A3 A1 B3 B1 C3", "C1 A1 C2 A2 C3",
+                      "A1 B1 B2 C1 C3", "C1 A1 B2 A2 A3"):
+            with self.subTest(moves=moves):
+                self.assertEqual(Game(moves.split()).outcome, "black")
 
     def test_invalid_target_is_rejected_before_motion(self):
-        match = Match(["D4"])
-        for cell in ("d4", "A9", "I1"):
+        match = Match(["B2"])
+        for cell in ("b2", "A4", "D1"):
             with self.assertRaises(ValueError), patch("sim.play.load_scene") as load:
                 match.robot_move(cell)
             load.assert_not_called()
         self.assertEqual(match.game.turn, "white")
 
     def test_failure_does_not_commit_move(self):
-        match = Match(["D4"])
+        match = Match(["B2"])
         def failed_placement(*args):
             yield 0
             return {"success": False}
 
         with patch("sim.play.Placer.placement_frames", failed_placement):
             self.assertFalse(match.robot_move()["success"])
-        self.assertEqual(match.game.board, {"D4": "black"})
+        self.assertEqual(match.game.board, {"B2": "black"})
         self.assertEqual(match.game.turn, "white")
         self.assertTrue(match.robot_move()["success"])
 
     def test_consecutive_turns_share_the_workcell(self):
         match = Match()
-        match.human_move("D4")
+        match.human_move("B2")
         model, data = match.model, match.data
         first = match.robot_move()
         self.assertTrue(first["success"], first)
         parked_time = data.time
         robot_cube = data.joint("at_" + first["observed"] + "_free").qpos.copy()
-        match.human_move("E5")
+        match.human_move("A3")
         self.assertEqual(parked_time, data.time)
         self.assertEqual(list(robot_cube), list(data.joint("at_" + first["observed"] + "_free").qpos))
         second = match.robot_move()
@@ -71,21 +67,23 @@ class GameChecks(unittest.TestCase):
         self.assertIs(data, match.data)
         self.assertGreater(data.time, parked_time)
 
-    def test_robot_completes_five(self):
-        match = Match("A4 B3 B4 C3 C4 F2 D4 G2".split())
+    def test_robot_completes_three(self):
+        match = Match("A2 A1 B2 B1 C3".split())
         result = match.robot_move()
         self.assertTrue(result["success"], result)
-        self.assertEqual((result["target"], result["observed"]), ("E4", "E4"))
+        self.assertEqual((result["target"], result["observed"]), ("C1", "C1"))
         self.assertEqual(result["displaced"], [])
-        self.assertEqual(result["outcome"], "black")
-        self.assertEqual(result["moves_played"], 9)
+        self.assertEqual(result["outcome"], "white")
+        self.assertEqual(result["moves_played"], 6)
 
-    def test_jaw_clears_neighbor_in_crowded_game(self):
-        match = Match("D4 E4 D5 D3 F5 E5 E6 C4 G4 D7 E2 F3 E3 F2 F4 G5 F6 F7 G6".split())
+    def test_robot_last_move_draws_without_disturbing_neighbors(self):
+        match = Match("A1 B1 C1 B2 A2 C2 B3 A3".split())
         result = match.robot_move()
         self.assertTrue(result["success"], result)
-        self.assertEqual(result["observed"], "D6")
+        self.assertEqual(result["observed"], "C3")
         self.assertEqual(result["displaced"], [])
+        self.assertEqual(result["outcome"], "draw")
+        self.assertEqual(result["moves_played"], 9)
 
 
 class PlacementChecks(unittest.TestCase):

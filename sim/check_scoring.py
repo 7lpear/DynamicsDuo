@@ -12,7 +12,7 @@ from .scoring import PlacementJudge
 class CellGoalChecks(unittest.TestCase):
     def setUp(self):
         self.model, self.data = load_scene()
-        self.target = self.data.site("E5").xpos.copy()
+        self.target = self.data.site("B2").xpos.copy()
 
     def position(self, offset_x, height_offset):
         self.data.joint("stone_free").qpos[:] = [self.target[0] + offset_x, self.target[1],
@@ -26,25 +26,25 @@ class CellGoalChecks(unittest.TestCase):
             judge = PlacementJudge(self.model, self.data, criterion=criterion)
             # Contact detection is independent of the position/stability policy being checked.
             with patch.object(judge, "contacts", return_value={judge.floor}):
-                result = judge.result("E5", (), "stone", lifted=False)
+                result = judge.result("B2", (), "stone", lifted=False)
                 self.assertEqual(result["success"], expected)
 
     def test_cube_overlapping_cell_boundary_is_rejected(self):
         self.position(.010, 0.)
         judge = PlacementJudge(self.model, self.data, criterion="target_cell")
         with patch.object(judge, "contacts", return_value={judge.floor}):
-            self.assertEqual(judge.seating_details("stone")["nearest"], "E5")
+            self.assertEqual(judge.seating_details("stone")["nearest"], "B2")
             self.assertFalse(judge.seating_details("stone")["within_cell"])
-            self.assertFalse(judge.result("E5", (), "stone", lifted=True)["success"])
+            self.assertFalse(judge.result("B2", (), "stone", lifted=True)["success"])
 
     def test_unreleased_or_moving_cube_is_rejected(self):
         self.position(0., 0.)
         judge = PlacementJudge(self.model, self.data, criterion="target_cell")
         with patch.object(judge, "contacts", return_value={judge.floor}):
             with patch.object(judge, "finger_contacts", return_value=judge.fingers):
-                self.assertFalse(judge.result("E5", (), "stone", lifted=True)["success"])
+                self.assertFalse(judge.result("B2", (), "stone", lifted=True)["success"])
             self.data.joint("stone_free").qvel[0] = .1
-            self.assertFalse(judge.result("E5", (), "stone", lifted=True)["success"])
+            self.assertFalse(judge.result("B2", (), "stone", lifted=True)["success"])
 
 
 if __name__ == "__main__":

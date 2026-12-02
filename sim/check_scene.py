@@ -5,7 +5,8 @@ import unittest
 import mujoco
 import numpy as np
 
-from .scene import CAMERAS, load_scene
+from .game import CELLS
+from .scene import CAMERAS, board_cells, load_scene
 
 
 class SceneChecks(unittest.TestCase):
@@ -45,19 +46,18 @@ class SceneChecks(unittest.TestCase):
 
     def test_all_pockets_support_the_stone(self):
         d = self.data
-        self.assertEqual(self.model.nsite, 64)
+        self.assertEqual(self.model.nsite, 9)
+        self.assertEqual(board_cells(self.model), CELLS)
         stone = self.model.geom("stone")
         self.assertEqual(stone.type.item(), mujoco.mjtGeom.mjGEOM_BOX)
         np.testing.assert_allclose(stone.size, [.006, .006, .006])
-        for col in "ABCDEFGH":
-            for row in range(1, 9):
-                name = f"{col}{row}"
-                with self.subTest(cell=name):
-                    target = d.site(name).xpos.copy()
-                    d.joint("stone_free").qpos[:] = [*target[:2], .025, 1, 0, 0, 0]
-                    d.joint("stone_free").qvel[:] = 0
-                    mujoco.mj_step(self.model, d, nstep=250)
-                    np.testing.assert_allclose(d.body("stone").xpos, target, atol=.0003)
+        for name in CELLS:
+            with self.subTest(cell=name):
+                target = d.site(name).xpos.copy()
+                d.joint("stone_free").qpos[:] = [*target[:2], .025, 1, 0, 0, 0]
+                d.joint("stone_free").qvel[:] = 0
+                mujoco.mj_step(self.model, d, nstep=250)
+                np.testing.assert_allclose(d.body("stone").xpos, target, atol=.0003)
 
     def test_fingertips_lift_the_stone_from_supply(self):
         # Joint targets (rad) for this fixture. Only the initial approach pose

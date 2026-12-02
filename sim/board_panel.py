@@ -6,10 +6,14 @@ import sys
 import time
 from types import SimpleNamespace
 
-from .game import CELLS
+from .game import BOARD_SIZE, CELLS, COLUMNS
 
 
 class BoardPanel:
+    MARGIN = 25
+    TILE = 82
+    EDGE = MARGIN + BOARD_SIZE * TILE
+
     def __init__(self, game):
         self.game = game
         self.root = tk.Tk()
@@ -17,16 +21,23 @@ class BoardPanel:
         self.root.configure(bg="#fcfbf8", padx=12, pady=12)
         self.root.geometry("-18+50")
         self.root.protocol("WM_DELETE_WINDOW", self.close)
-        self.board = tk.Canvas(self.root, width=275, height=275, bg="#fcfbf8",
+        self.board = tk.Canvas(self.root, width=self.EDGE + 2, height=self.EDGE + 2, bg="#fcfbf8",
                                highlightthickness=0)
         self.board.pack()
         self.board.bind("<Button-1>", self.click)
         self.displayed = None
 
     def click(self, event):
-        col, row = (event.x - 25) // 31, (event.y - 25) // 31
-        if 0 <= col < 8 and 0 <= row < 8:
-            self.game.play_cell(CELLS[8 * row + col])
+        col = (event.x - self.MARGIN) // self.TILE
+        row = (event.y - self.MARGIN) // self.TILE
+        if 0 <= col < BOARD_SIZE and 0 <= row < BOARD_SIZE:
+            self.game.play_cell(CELLS[BOARD_SIZE * row + col])
+
+    @classmethod
+    def cell_center(cls, cell):
+        row, col = divmod(CELLS.index(cell), BOARD_SIZE)
+        center = cls.MARGIN + cls.TILE // 2
+        return center + col * cls.TILE, center + row * cls.TILE
 
     def update(self):
         if self.root is None:
@@ -35,25 +46,26 @@ class BoardPanel:
         signature = (len(state.board), self.game.status)
         if signature != self.displayed:
             self.displayed = signature
-            self.root.title("오목 착수 · " + self.game.status[1])
+            self.root.title("삼목 착수 · " + self.game.status[1])
             board = self.board
             board.delete("all")
-            for i in range(8):
-                offset = 40.5 + i * 31
-                board.create_text(offset, 12, text="ABCDEFGH"[i])
+            for i, column in enumerate(COLUMNS):
+                offset = self.MARGIN + self.TILE // 2 + i * self.TILE
+                board.create_text(offset, 12, text=column)
                 board.create_text(12, offset, text=i + 1)
-            board.create_rectangle(25, 25, 273, 273, fill="#f0ece2", outline="#d8d3c8")
+            board.create_rectangle(self.MARGIN, self.MARGIN, self.EDGE, self.EDGE,
+                                   fill="#f0ece2", outline="#d8d3c8")
             last = next(reversed(state.board), None)
-            for i, cell in enumerate(CELLS):
-                x, y = 40.5 + i % 8 * 31, 40.5 + i // 8 * 31
+            for cell in CELLS:
+                x, y = self.cell_center(cell)
                 active = cell == self.game.pending
-                board.create_oval(x-12, y-12, x+12, y+12, fill="#e7e1d6",
+                board.create_oval(x-29, y-29, x+29, y+29, fill="#e7e1d6",
                                   outline="#08745e" if active else "#d5cfc1", width=2 if active else 1)
                 if cell in state.board:
                     fill = "#202725" if state.board[cell] == "black" else "#fffef9"
-                    board.create_rectangle(x-9, y-9, x+9, y+9, fill=fill, outline="#9d9e92")
+                    board.create_rectangle(x-22, y-22, x+22, y+22, fill=fill, outline="#9d9e92")
                     if cell == last:
-                        board.create_oval(x-2, y-2, x+2, y+2, fill="#43ad91", outline="")
+                        board.create_oval(x-4, y-4, x+4, y+4, fill="#43ad91", outline="")
         self.root.update()
 
     def close(self):
@@ -142,9 +154,8 @@ def _run_panel(connection):
                     state.board, game.status, game.pending = value
                 elif kind == "click":
                     # Exercise the same Tk binding in cross-process GUI checks.
-                    index = CELLS.index(value)
-                    panel.board.event_generate("<Button-1>", x=40 + 31 * (index % 8),
-                                               y=40 + 31 * (index // 8), when="now")
+                    x, y = panel.cell_center(value)
+                    panel.board.event_generate("<Button-1>", x=x, y=y, when="now")
             panel.update()
             time.sleep(.01)
     except (EOFError, BrokenPipeError, ConnectionResetError):

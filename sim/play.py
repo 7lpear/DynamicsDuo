@@ -1,4 +1,4 @@
-﻿"""Play an 8x8 game or execute one robot move and print its measured result."""
+﻿"""Play tic-tac-toe or execute one robot move and print its measured result."""
 
 import argparse
 import json

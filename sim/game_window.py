@@ -9,7 +9,7 @@ import mujoco
 import mujoco.viewer
 import numpy as np
 
-from .game import CELLS
+from .game import BOARD_SIZE, CELLS, COLUMNS
 
 
 class NativeGame:
@@ -55,10 +55,10 @@ class NativeGame:
             scene.ngeom = 0
             # Board notation follows the physical site positions as the camera rotates.
             column_step = self.centers[1] - self.centers[0]
-            row_step = self.centers[8] - self.centers[0]
-            for i in range(8):
-                for label, pos in (("ABCDEFGH"[i], self.centers[i] - .72 * row_step),
-                                   (str(i + 1), self.centers[i * 8] - .72 * column_step)):
+            row_step = self.centers[BOARD_SIZE] - self.centers[0]
+            for i, column in enumerate(COLUMNS):
+                for label, pos in ((column, self.centers[i] - .72 * row_step),
+                                   (str(i + 1), self.centers[i * BOARD_SIZE] - .72 * column_step)):
                     geom = scene.geoms[scene.ngeom]
                     mujoco.mjv_initGeom(geom, mujoco.mjtGeom.mjGEOM_LABEL, np.zeros(3),
                                         pos + [0, 0, .005], np.eye(3).ravel(), [.1, .2, .2, 1])
