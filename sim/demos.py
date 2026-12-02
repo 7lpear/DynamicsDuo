@@ -14,13 +14,12 @@ import zlib
 import mujoco
 import numpy as np
 
-from .control import CHANNELS, FPS, SampledTeacher, run_actions
+from .control import CHANNELS, FPS, RecoveryTeacher, SampledTeacher, run_actions
 from .game import CELLS, Game
-from .scene import load_scene
+from .scene import CAMERAS, load_scene
 from .scoring import PlacementJudge
 
 
-CAMERAS = ("camera1", "camera2", "camera3")
 HEIGHT, WIDTH = 480, 640
 STATE_TYPE = mujoco.mjtState.mjSTATE_INTEGRATION
 
@@ -52,9 +51,11 @@ def new_run(destination):
             shutil.rmtree(run)
 
 
-def initial_scene(run, occupied, *, seed=0, supply_mm=0., yaw_deg=0., arm_deg=0.):
+def initial_scene(run, occupied, *, seed=0, supply_mm=0., yaw_deg=0., arm_deg=0., recovery=None):
     if seed < 0 or not all(np.isfinite(x) and x >= 0 for x in (supply_mm, yaw_deg, arm_deg)):
         raise ValueError("Use a nonnegative seed and finite, nonnegative jitter limits.")
+    if recovery not in (None, "offset", "displaced"):
+        raise ValueError(f"Unknown recovery condition: {recovery}")
     model, data = load_scene(occupied=occupied, stone_color="white")
     rng = np.random.default_rng(seed)
     xy_offset = rng.uniform(-supply_mm, supply_mm, 2)
@@ -69,6 +70,25 @@ def initial_scene(run, occupied, *, seed=0, supply_mm=0., yaw_deg=0., arm_deg=0.
         pos[:] = np.clip(pos + np.deg2rad(delta), *joint.range)
         data.ctrl[model.actuator("follower_" + name).id] = pos[0]
     mujoco.mj_forward(model, data)
+    recovery_details = None
+    if recovery is not None:
+        # Synthetic missed-approach states, not recorded policy failures.
+        nominal_xy = cube_pose[:2].copy()
+        angle = rng.uniform(-np.pi, np.pi)
+        offset = rng.uniform(.007, .011) * np.array([np.cos(angle), np.sin(angle)])
+        if recovery == "displaced":
+            cube_pose[:2] += offset
+            approach_xy = nominal_xy
+        else:
+            approach_xy = nominal_xy + offset
+        teacher = SampledTeacher(model, data)
+        joints = teacher.pose(approach_xy, rng.uniform(.018, .024))
+        for name, value in zip(CHANNELS, np.r_[joints, .18], strict=True):
+            data.joint("follower_" + name).qpos[:] = value
+            data.ctrl[model.actuator("follower_" + name).id] = value
+        mujoco.mj_forward(model, data)
+        recovery_details = {"mode": recovery, "synthetic_initial_state": True,
+                            "offset_xy_m": offset.tolist(), "initial_opening_rad": .18}
     state = np.empty(mujoco.mj_stateSize(model, STATE_TYPE))
     mujoco.mj_getState(model, data, state, STATE_TYPE)
     mujoco.mj_saveModel(model, str(run / "scene.mjb"))
@@ -77,6 +97,7 @@ def initial_scene(run, occupied, *, seed=0, supply_mm=0., yaw_deg=0., arm_deg=0.
         "format_version": 1, "mujoco": mujoco.__version__, "fps": FPS,
         "physics_timestep_s": model.opt.timestep, "interpolation": "linear",
         "channels": list(CHANNELS), "units": "rad", "cube_color": "white",
+        "recovery": recovery_details,
         "seed": seed, "jitter_limits": {"supply_mm": supply_mm, "yaw_deg": yaw_deg, "arm_deg": arm_deg},
         "supply_pose_xyz_m_quat_wxyz": cube_pose.tolist(),
         "initial_joint_rad": [float(data.joint("follower_" + n).qpos[0]) for n in CHANNELS],
@@ -159,7 +180,9 @@ def record(run, model, initial, occupied, target, *, prefix_cache=None):
 
 def record_episode(directory, model, initial, occupied, target, prefix_cache):
     data = restore(model, initial)
-    teacher = SampledTeacher(model, data)
+    scene = json.loads((directory.parent / "scene.json").read_text())
+    teacher_class = RecoveryTeacher if scene.get("recovery") else SampledTeacher
+    teacher = teacher_class(model, data)
     with ExitStack() as stack:
         recorder = CameraRecorder(model, data, directory, stack, prefix_cache)
         result = run_actions(model, data, target, occupied, teacher.motion_frames(target, "stone"),

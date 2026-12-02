@@ -13,6 +13,7 @@ from .arms import add_follower, numbers
 
 
 DEFAULT_LAYOUT = Path(__file__).with_name("layout.json")
+CAMERAS = ("camera1", "camera3")
 
 
 def metres(values):
@@ -155,13 +156,15 @@ def load_scene(layout=DEFAULT_LAYOUT, *, occupied=None, stone_color="black",
     box(world, [.147, 0, -.014], [.395, .72, .014], ".86 .86 .84 1", name="table")
     actuator = ET.SubElement(root, "actuator")
     arm = cfg["follower"]
-    bodies = add_follower(world, assets, actuator, arm["base_mm"], arm["yaw_deg"])
+    bodies = add_follower(world, assets, actuator, arm["base_mm"], arm["yaw_deg"],
+                          arm.get("plastic_rgba", (.92, .92, .90, 1)))
     y = arm["base_mm"][1] / 1000
     box(world, [-.256, y, -.017], [.008, .017, .036], DARK)
     box(world, [-.241, y, -.048], [.020, .017, .005], DARK)
-    lens = metres(cfg["wrist"]["lens_mm"])
-    strut(bodies["gripper"], [-.012, -.019, -.020], lens + [0, 0, .015], .004)
-    add_camera(bodies["gripper"], cfg["wrist"], [.015, .015, .002])
+    if cfg.get("wrist"):
+        lens = metres(cfg["wrist"]["lens_mm"])
+        strut(bodies["gripper"], [-.012, -.019, -.020], lens + [0, 0, .015], .004)
+        add_camera(bodies["gripper"], cfg["wrist"], [.015, .015, .002])
     add_rig(world, cfg)
     heightmap = add_board(world, assets, cfg["board"])
     half_edge = cfg["stone"].get("edge_mm", 12) / 2000

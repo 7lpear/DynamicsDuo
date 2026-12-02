@@ -47,7 +47,7 @@ def finger_colliders(assets, body, path, transform, axis, cuts):
                       contype="2", conaffinity="1", rgba="0 0 0 0", friction="1 .004 .0001")
 
 
-def add_follower(world, assets, actuators, base_mm, yaw_deg):
+def add_follower(world, assets, actuators, base_mm, yaw_deg, plastic_rgba=(.92, .92, .90, 1)):
     robot = ET.parse(MODEL_DIR / "urdf/so101_new_calib.urdf").getroot()
     links = {link.get("name"): link for link in robot.findall("link")}
     joints = robot.findall("joint")
@@ -84,7 +84,7 @@ def add_follower(world, assets, actuators, base_mm, yaw_deg):
             # The source URDF uses the same meshes for collision and appearance.
             motor = mesh.startswith("sts3215")
             geom = ET.SubElement(body, "geom", type="mesh", mesh=mesh, **pose(visual),
-                                 rgba=".16 .16 .17 1" if motor else ".12 .12 .13 1",
+                                 rgba=".16 .16 .17 1" if motor else numbers(plastic_rgba),
                                  contype="2", conaffinity="1", friction="1 0.004 0.0001")
             if mesh in FINGER_SECTIONS:
                 geom.set("contype", "0")

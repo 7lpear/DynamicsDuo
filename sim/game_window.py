@@ -121,8 +121,8 @@ def run_window(match, *, target=None, image=None):
         panel = None
         try:
             if target is None:
-                from .board_panel import BoardPanel
-                panel = BoardPanel(game)
+                from .board_panel import create_board_panel
+                panel = create_board_panel(game)
             while viewer.is_running():
                 pressed = retry.is_set()
                 if pressed:

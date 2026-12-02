@@ -6,10 +6,14 @@ from .game import CELLS
 
 
 class PlacementJudge:
-    def __init__(self, model, data):
+    def __init__(self, model, data, criterion="precise"):
+        if criterion not in ("precise", "target_cell"):
+            raise ValueError(f"Unknown placement criterion: {criterion}")
+        self.criterion = criterion
         self.model = model
         self.data = data
         self.centers = np.array([data.site(cell).xpos.copy() for cell in CELLS])
+        self.half_cell = np.array([np.diff(np.unique(self.centers[:, axis])).min() / 2 for axis in (0, 1)])
         self.fingers = {model.body("follower_gripper").id, model.body("follower_jaw").id}
         self.floor = model.geom("pocket_floor").id
 
@@ -30,8 +34,9 @@ class PlacementJudge:
 
     def measure(self, stone):
         info = self.seating_details(stone)
-        settled = (info["floor_contact"] and info["nearest_error_mm"] < 2.0 and
-                   abs(info["height_error_mm"]) < .5 and info["linear_speed_m_s"] < .001 and
+        position_ok = (info["within_cell"] if self.criterion == "target_cell" else
+                       info["nearest_error_mm"] < 2.0 and abs(info["height_error_mm"]) < .5)
+        settled = (info["floor_contact"] and position_ok and info["linear_speed_m_s"] < .001 and
                    info["angular_speed_rad_s"] < .05)
         return info["nearest"] if settled else None
 
@@ -40,10 +45,15 @@ class PlacementJudge:
         center = self.data.geom(stone).xpos
         distances = np.linalg.norm(self.centers[:, :2] - center[:2], axis=1)
         index = int(np.argmin(distances))
+        # The entire projected cube must fit between the midpoints to adjacent cells.
+        half_extent = np.abs(self.data.geom(stone).xmat.reshape(3, 3)) @ self.model.geom(stone).size
+        within_cell = bool(np.all(np.abs(center[:2] - self.centers[index, :2]) +
+                                  half_extent[:2] <= self.half_cell))
         rest_z = self.centers[index, 2] + self.model.geom(stone).size[2]
         velocity = self.data.joint(stone + "_free").qvel
         return {"nearest": CELLS[index], "nearest_error_mm": float(1000 * distances[index]),
                 "height_error_mm": float(1000 * (center[2] - rest_z)),
+                "within_cell": within_cell,
                 "floor_contact": self.floor in self.contacts(stone),
                 "linear_speed_m_s": float(np.linalg.norm(velocity[:3])),
                 "angular_speed_rad_s": float(np.linalg.norm(velocity[3:]))}
@@ -52,10 +62,10 @@ class PlacementJudge:
         actual = self.measure(stone)
         released = not self.finger_contacts(stone)
         disturbed = [cell for cell in occupied if self.measure("at_" + cell) != cell]
-        if not lifted:
+        if not lifted and self.criterion == "precise":
             status = "grasp_failed"
         elif actual != target or not released:
-            status = "placement_failed"
+            status = "placement_failed" if lifted else "grasp_failed"
         elif disturbed:
             status = "previous_stone_displaced"
         else:

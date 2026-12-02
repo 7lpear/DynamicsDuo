@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import mujoco.viewer
 
-from .board_panel import BoardPanel
+from .board_panel import ProcessBoardPanel, create_board_panel
 from .game_window import NativeGame
 from .play import Match, main
 
@@ -22,15 +22,34 @@ class WindowChecks(unittest.TestCase):
         return game
 
     def click(self, panel, cell):
+        if isinstance(panel, ProcessBoardPanel):
+            received = panel.received_moves
+            panel.connection.send(("click", cell))
+            deadline = time.monotonic() + 10
+            while panel.received_moves == received and time.monotonic() < deadline:
+                panel.update()
+                time.sleep(.01)
+            self.assertGreater(panel.received_moves, received)
+            return
         x = 40 + 31 * (ord(cell[0]) - ord("A"))
         y = 40 + 31 * (int(cell[1]) - 1)
         panel.board.event_generate("<Button-1>", x=x, y=y, when="now")
 
+    def open_panel(self, game):
+        panel = create_board_panel(game)
+        self.addCleanup(panel.close)
+        deadline = time.monotonic() + 15
+        while isinstance(panel, ProcessBoardPanel) and not panel.ready and time.monotonic() < deadline:
+            panel.update()
+            time.sleep(.01)
+        if isinstance(panel, ProcessBoardPanel):
+            self.assertTrue(panel.ready)
+        panel.update()
+        return panel
+
     def test_only_panel_clicks_make_moves(self):
         game = self.open_game()
-        panel = BoardPanel(game)
-        self.addCleanup(panel.close)
-        panel.update()
+        panel = self.open_panel(game)
         # Native selection on a playable pocket must leave the human turn open.
         with game.viewer.lock():
             game.viewer.perturb.select = game.match.model.body("gomoku_board").id
@@ -56,9 +75,7 @@ class WindowChecks(unittest.TestCase):
 
     def test_panel_win_and_final_native_view(self):
         game = self.open_game("A1 A8 B1 B8 C1 C8 D1 D8".split())
-        panel = BoardPanel(game)
-        self.addCleanup(panel.close)
-        panel.update()
+        panel = self.open_panel(game)
         self.click(panel, "E1")
         panel.update()
         self.assertEqual(game.match.game.outcome, "black")
@@ -67,15 +84,17 @@ class WindowChecks(unittest.TestCase):
         self.assertTrue(game.viewer.is_running())
 
     def test_interactive_opens_both_windows_by_default(self):
-        update = BoardPanel.update
-
-        def inspect_and_close(panel):
-            update(panel)
-            self.assertTrue(panel.root.winfo_viewable())
-            self.assertTrue(panel.game.viewer.is_running())
+        def inspect_and_close(game):
+            panel = self.open_panel(game)
+            if isinstance(panel, ProcessBoardPanel):
+                self.assertTrue(panel.process.is_alive())
+            else:
+                self.assertTrue(panel.root.winfo_viewable())
+            self.assertTrue(game.viewer.is_running())
             panel.close()
+            return panel
 
-        with patch.object(BoardPanel, "update", autospec=True, side_effect=inspect_and_close) as pump:
+        with patch("sim.board_panel.create_board_panel", side_effect=inspect_and_close) as pump:
             self.assertEqual(main(["--interactive"]), 0)
         pump.assert_called_once()
 

@@ -1,6 +1,6 @@
 # SO-101 오목 작업대
 
-SO-101 팔로워 한 대가 공급 위치의 정육면체를 집어 8×8 판의 지정된 홈에 놓습니다. 장면 설정, 팔 모델, 물리 판정, 대국 UI와 시범 수집기를 이 폴더에 함께 배포합니다.
+손목 카메라가 없는 흰색 SO-101 팔로워 한 대가 공급 위치의 정육면체를 집어 8×8 판의 지정된 홈에 놓습니다. 출력 부품은 흰색, 서보 모터는 어두운색으로 표시합니다. 고정 카메라 `camera1`과 `camera3`의 영상을 수집하고 두 영상 모두 ACT 학습에 사용합니다. 장면 설정, 팔 모델, 물리 판정, 대국 UI와 시범 수집기를 이 폴더에 함께 배포합니다.
 
 ## 설치와 실행
 
@@ -11,6 +11,8 @@ conda activate gomoku-vla
 python -m pip install ./sim
 python -m sim
 ```
+
+macOS에서도 위 설치 명령을 사용합니다. 대국 창과 `--watch` 재생은 MuJoCo의 `mjpython` 실행기가 필요합니다. `conda activate gomoku-vla` 후 `command -v python mjpython`으로 같은 환경의 실행기인지 확인하세요. 입력판에 필요한 Tk는 `python -m tkinter`로 확인할 수 있고, 모듈이 없으면 해당 Conda 환경에 `conda install tk`로 설치합니다.
 
 PowerShell에서 Conda 활성화가 막혀 있으면 저장소 루트에서 다음 명령으로 같은 환경의 뷰어를 열 수 있습니다.
 
@@ -28,6 +30,14 @@ PowerShell에서 Conda 활성화가 막혀 있으면 저장소 루트에서 다�
 python -m sim.play --interactive
 ```
 
+Mac에서는 다음 명령을 사용합니다.
+
+```bash
+mjpython -m sim.play --interactive
+```
+
+Mac에서는 Tk 입력판을 별도 프로세스에서 실행해 `mjpython`의 Cocoa UI 스레드와 충돌하지 않도록 합니다. 두 창의 착수와 상태는 자동으로 동기화되며, 창을 닫으면 입력판 프로세스도 종료합니다.
+
 한 수만 실행할 때는 다음 예시를 사용합니다. 첫 명령은 사람이 D4에 둔 뒤 로봇이 응수하고 카메라 영상을 저장합니다. 둘째 명령은 외부 대국 소프트웨어가 보낸 좌표 E5에 놓습니다. `--moves`는 흑부터 번갈아 둔 기존 착수 순서입니다.
 
 ```powershell
@@ -39,7 +49,7 @@ python -m sim.play --moves D4 --target E5
 
 반환 JSON의 `target`은 요청 좌표, `observed`는 놓은 뒤 물리 상태에서 판별한 홈, `error_mm`는 목표 중심까지의 수평 오차입니다. 홈 바닥 접촉과 안착 높이, 정지 속도, 중심 오차 2 mm 미만, 집게 분리, 기존 돌의 안착을 확인하고 성공할 때만 대국 상태를 갱신합니다. 실패하면 `status`와 이탈한 기존 돌의 목록 `displaced`를 반환하고 CLI가 종료 코드 1로 끝납니다.
 
-MuJoCo 뷰어의 **Rendering → Camera**에서 자유 시점과 세 카메라를 선택할 수 있습니다. 자유 시점은 드래그로 회전하고 마우스 휠로 확대합니다. 기존 명령 `python -m sim.play --interactive --watch`도 같은 공식 뷰어를 엽니다. 한 수 실행에 `--watch`를 붙이면 결과를 본 뒤 창을 직접 닫을 수 있습니다.
+MuJoCo 뷰어의 **Rendering → Camera**에서 자유 시점과 두 고정 카메라를 선택할 수 있습니다. 자유 시점은 드래그로 회전하고 마우스 휠로 확대합니다. 기존 명령 `python -m sim.play --interactive --watch`도 같은 공식 뷰어를 엽니다. 한 수 실행에 `--watch`를 붙이면 결과를 본 뒤 창을 직접 닫을 수 있습니다.
 
 팔로워는 MuJoCo에서 읽은 큐브 위치와 역기구학으로 제어됩니다. 매 로봇 차례에 공급 위치에 큐브 하나를 준비하고, 판 위의 큐브와 팔 상태는 대국 전체에서 하나의 물리 장면에 유지됩니다.
 
@@ -53,7 +63,9 @@ python -m sim.demos replay outputs/mujoco/my_demos/B2
 python -m sim.demos replay outputs/mujoco/my_demos/G7 --watch
 ```
 
-목표별 폴더의 `camera1.mp4`, `camera2.mp4`, `camera3.mp4`는 각각 붐·손목·기둥의 640×480 영상입니다. 동영상의 0번 프레임과 `trajectory.npz`의 0번 행이 같은 관측입니다. `time_s`는 실제 물리 시각, `state_rad`는 관측 당시의 여섯 관절값, `action_rad`는 다음 구간 끝의 목표 관절값입니다. 마지막 채널은 그리퍼 각도입니다. `goal_xy`는 A~H 열과 1~8 행을 각각 −1~+1로 변환한 값입니다. 채널 순서는 배치의 `scene.json`에 있습니다.
+Mac에서 창을 보며 재생할 때는 `mjpython -m sim.demos replay outputs/mujoco/my_demos/G7 --watch`를 사용합니다. 창 없이 실행하는 시범 수집·재생·데이터 변환은 기존 `python` 명령을 사용합니다.
+
+목표별 폴더의 `camera1.mp4`, `camera3.mp4`는 각각 거치암·고정 기둥의 640×480 영상입니다. 손목 카메라와 브래킷은 기본 장면에서 제거했습니다. 동영상의 0번 프레임과 `trajectory.npz`의 0번 행이 같은 관측입니다. `time_s`는 실제 물리 시각, `state_rad`는 관측 당시의 여섯 관절값, `action_rad`는 다음 구간 끝의 목표 관절값입니다. 마지막 채널은 그리퍼 각도입니다. `goal_xy`는 A~H 열과 1~8 행을 각각 −1~+1로 변환한 값입니다. 채널 순서는 배치의 `scene.json`에 있습니다.
 
 수집기와 재생기는 초당 30개 명령을 같은 방식으로 적용합니다. 각 관측 직후 이전 명령에서 새 명령까지 선형 보간하고, 2 ms 물리 스텝 16~17개를 진행합니다. `scene.mjb`와 `initial_state.npy`는 배치 전체가 공유하는 물리 모델과 초기 상태입니다. 재생할 때는 녹화 때 사용한 MuJoCo 버전에서 이 상태를 복원하고 저장한 명령을 실행합니다. `matches_recording`은 관절 궤적·시각·착수 판정의 재현 여부이고, `result.success`는 실제 착수의 성공 여부입니다. 실패 시범도 `episode.json`에 결과와 함께 보존합니다.
 
@@ -69,6 +81,63 @@ python -m unittest sim.check_demos
 
 ## ACT 학습 데이터 준비
 
+### 한 칸(E5)용 성공 시범 70개
+
+현재 첫 과제는 빈 판의 E5 한 칸에 흰 큐브를 놓는 것입니다. 아래 명령은 서로 다른 초기 장면을 사용해 학습 50개·검증 10개·시험 10개를 자동 수집합니다. 공급 큐브 위치는 X·Y 각 ±3 mm, 회전은 ±5°, 팔의 초기 관절각은 ±2° 범위에서 바뀝니다. 실패 시범은 보관하고 같은 분할에서 재시도해 성공 시범 70개를 확보합니다. 학습·검증·시험에 동일 초기 장면을 공유하지 않습니다.
+
+```bash
+python -m sim.collect_act single --target E5
+python -m sim.collect_act status
+```
+
+원본은 `outputs/mujoco/act_prep_white_fixed/single_E5`에 저장합니다. 같은 명령을 다시 실행하면 저장된 시범을 재사용합니다. 목표를 바꾸려면 `--target B2`처럼 지정하며 `single_B2` 폴더로 분리됩니다. 녹화 결과의 `result.success`와 명령 재생 검증을 모두 통과한 시범만 변환합니다.
+
+```bash
+python -m sim.act_data export --source outputs/mujoco/act_prep_white_fixed/single_E5 --dataset outputs/mujoco/act_prep_white_fixed/lerobot_E5
+python -m sim.act_data check --dataset outputs/mujoco/act_prep_white_fixed/lerobot_E5
+python -m lerobot.scripts.lerobot_train --config_path=outputs/mujoco/act_prep_white_fixed/lerobot_E5/train_config.json --output_dir=outputs/train/gomoku_act_E5_v1 --policy.device=mps
+```
+
+### 큐브 주변에서 시작하는 복구 시범 20개 추가
+
+기존 수집이 완료되어 있다면 다음 명령으로 복구 성공 시범 20개를 추가합니다. 원본 70개와 기존 LeRobot 데이터셋은 유지하며, 새 원본은 `recovery_E5`, 합친 데이터셋은 `lerobot_E5_recovery`에 저장합니다.
+
+```bash
+python -m sim.collect_act recovery --target E5
+python -m sim.act_data augment \
+  --source outputs/mujoco/act_prep_white_fixed/single_E5 \
+  --recovery outputs/mujoco/act_prep_white_fixed/recovery_E5 \
+  --dataset outputs/mujoco/act_prep_white_fixed/lerobot_E5_recovery
+```
+
+복구 초기 상태는 두 종류를 각각 10개씩 생성합니다. 첫째는 큐브에서 옆으로 7~11 mm 빗나간 접근 자세이고, 둘째는 큐브가 기존 접근 위치에서 7~11 mm 옮겨진 상태입니다. 그리퍼 끝의 초기 목표 높이는 18~24 mm, 그리퍼 관절은 0.18 rad로 설정합니다. 제어기는 그리퍼를 열고 위로 물러난 뒤 현재 큐브 위치를 다시 읽어 집고 E5에 놓습니다. 두 고정 카메라 영상과 관절 상태·명령을 함께 저장합니다. 실제 ACT 실패를 녹화한 데이터가 아니라, 실패 뒤 재접근을 연습하도록 만든 합성 초기 상태입니다.
+
+성공 판정과 명령 재생 검증을 통과한 시범만 합칩니다. 실패 시도는 보관하고 같은 조건 종류로 재시도합니다. 새 데이터셋은 **학습 70개(기존 50 + 복구 20), 검증 10개, 시험 10개**입니다. 검증·시험의 원본 장면과 시범은 바꾸지 않으며 초기 상태가 분할 사이에 중복되는지도 검사합니다. 합친 데이터셋은 새 학습 실험에 사용해야 하며 기존 체크포인트의 행동을 자동으로 바꾸지는 않습니다.
+
+```bash
+python -m sim.act_data check --dataset outputs/mujoco/act_prep_white_fixed/lerobot_E5_recovery
+python -m lerobot.scripts.lerobot_train \
+  --config_path=outputs/mujoco/act_prep_white_fixed/lerobot_E5_recovery/train_config.json \
+  --output_dir=outputs/train/gomoku_act_recovery_v1 \
+  --policy.device=mps
+```
+
+NVIDIA 학습 환경에서는 마지막 옵션을 `--policy.device=cuda`로 바꿉니다. 기본 설정은 새 모델을 학습하며 기존 20,000스텝 모델을 이어 학습하는 명령은 아닙니다. 수집은 같은 명령으로 재개할 수 있지만, 합친 데이터셋과 학습 결과에는 새 출력 경로가 필요합니다. 평가 시에는 `--dataset .../lerobot_E5_recovery`를 지정하고 원본 `single_E5`와 `recovery_E5`도 함께 보관합니다. 기존 시험 10개는 정상 시작 상태의 성능을 보여 주므로, 복구 능력 자체를 확인하려면 학습에 쓰지 않은 별도의 복구 초기 상태 평가가 필요합니다.
+
+학습 후에는 다음 명령으로 검증용 E5 시범 10개의 초기 상태에서 모델을 평가합니다. 검증 결과로 모델을 선택한 후 최종 모델에만 `--split test`를 사용합니다. 평가기는 변환할 때 기록한 원본 폴더를 찾아 복원하므로 `single_E5`와 `lerobot_E5`를 함께 보관합니다.
+
+```bash
+python -m sim.act_rollout outputs/train/gomoku_act_E5_v1/checkpoints/010000/pretrained_model --root outputs/mujoco/act_prep_white_fixed --dataset outputs/mujoco/act_prep_white_fixed/lerobot_E5 --device mps --split validation --targets E5 --out outputs/mujoco/act_E5_validation
+```
+
+학습한 ACT가 직접 움직이는 모습을 보려면 평가 명령에 `--watch`를 추가합니다. Mac에서는 `mjpython`을 사용합니다. 아래 예시는 시험용 E5 초기 장면 10개를 순서대로 실행하며 각 장면이 끝나면 다음 장면으로 넘어갑니다. 모든 시험이 끝나면 출력 폴더의 `result.json`에서 성공률을 확인합니다. 도중에 창을 닫으면 평가를 중단하고 완성되지 않은 결과는 저장하지 않습니다.
+
+```bash
+mjpython -m sim.act_rollout outputs/train/gomoku_act_E5_v1/checkpoints/010000/pretrained_model --root outputs/mujoco/act_prep_white_fixed --dataset outputs/mujoco/act_prep_white_fixed/lerobot_E5 --device mps --split test --targets E5 --watch --out outputs/mujoco/act_E5_test_watch
+```
+
+### 전체 64칸용 수집과 공통 데이터 형식
+
 ACT 데이터 변환·학습·평가에는 Python 3.12 이상과 LeRobot 0.7.0이 필요합니다. 저장소 루트에서는 `python -m pip install "./sim[act]"`, 이 폴더만 복사한 경우에는 `python -m pip install ".[act]"`로 같은 환경에 추가합니다. 데스크톱 대국 UI에는 Tk와 그래픽 세션이 필요합니다. 다음 명령은 물리 시범을 수집하고 LeRobot 데이터셋을 생성한 뒤 ACT 순전파까지 검사합니다.
 
 ```powershell
@@ -80,17 +149,31 @@ python -m sim.act_data check
 
 다른 터미널에서 `python -m sim.collect_act status`를 실행하면 디스크에 저장된 성공·실패 시범 수와 마지막 저장 위치, LeRobot 변환 및 ACT 배치 검증 완료 여부를 확인할 수 있습니다.
 
-기본 결과 경로는 `outputs/mujoco/act_prep`입니다. `pilot`은 두 가지 공급 자세에서 모서리·변·중앙의 8개 좌표를 각각 시험합니다. `full`은 64칸 각각에 서로 다른 조건을 다섯 번 배정합니다. 학습용 세 시범은 빈 판, 목표 주변이 빈 판, 목표 바로 옆에 돌이 있는 판을 한 번씩 경험합니다. 검증과 시험에는 칸마다 별도의 시범을 한 번씩 배정합니다. 초기 장면 하나를 공유하는 여덟 시범은 같은 분할에 들어갑니다.
+기본 결과 경로는 `outputs/mujoco/act_prep_white_fixed`입니다. 이전 손목 카메라 구성의 데이터는 `outputs/mujoco/act_prep`에 보존합니다. 새 기본 경로로 다시 수집하며, 이전 데이터와 손목 카메라용 체크포인트는 새 학습·평가에 섞어 쓰지 않습니다. `pilot`은 두 가지 공급 자세에서 모서리·변·중앙의 8개 좌표를 각각 시험합니다. `full`은 64칸 각각에 서로 다른 조건을 다섯 번 배정합니다. 학습용 세 시범은 빈 판, 목표 주변이 빈 판, 목표 바로 옆에 돌이 있는 판을 한 번씩 경험합니다. 검증과 시험에는 칸마다 별도의 시범을 한 번씩 배정합니다. 초기 장면 하나를 공유하는 여덟 시범은 같은 분할에 들어갑니다.
 
 기본 변동 범위는 공급 큐브의 X·Y 각 ±3 mm, 수직축 회전 ±5°, 팔 다섯 관절 각 ±2°입니다. 각 장면의 `condition.json`에는 목표와 시드, `scene.json`에는 실제 적용한 공급 자세와 관절값이 있습니다. 개별 녹화에도 예를 들어 `--seed 42 --supply-mm 3 --yaw-deg 5 --arm-deg 2`를 지정할 수 있습니다. 수집 명령을 다시 실행하면 완성된 에피소드를 재사용합니다. 실패 시범은 원인과 함께 원본에 남기고 같은 분할에서 보충합니다. 처음 세 번의 보충 시도에는 같은 돌 배치를 쓰고, 계속 실패하면 같은 난이도 조건에서 돌 배치도 다시 뽑습니다.
 
-`full/manifest.json`은 목표·초기 장면·재생 판정·성공 여부를 보관합니다. 원본 폴더에는 세 카메라 영상과 30 Hz 관절 기록이 남습니다. `lerobot/train`, `lerobot/validation`, `lerobot/test`는 각각 독립적인 LeRobot v3 데이터셋입니다. 각 폴더의 `sources.json`이 데이터셋 에피소드 번호를 원본 폴더 및 시드와 연결합니다.
+`full/manifest.json`은 목표·초기 장면·재생 판정·성공 여부를 보관합니다. 원본 폴더에는 두 고정 카메라 영상과 30 Hz 관절 기록이 남습니다. `lerobot/train`, `lerobot/validation`, `lerobot/test`는 각각 독립적인 LeRobot v3 데이터셋입니다. 각 폴더의 `sources.json`이 데이터셋 에피소드 번호를 원본 폴더 및 시드와 연결합니다.
 
-ACT 입력은 손목·기둥 영상과 `observation.state` 8개 값입니다. 앞 여섯 값은 라디안 단위 관절 상태이며, 마지막 두 값은 −1~+1 범위의 목표 열·행입니다. `action`은 동일 순서 여섯 관절의 라디안 목표입니다. `check`는 학습 분할 통계로 세 분할을 전처리하고, 에피소드 시작과 끝에서 30스텝 행동 묶음과 패딩을 검사합니다. ACT의 시각 인코더에는 torchvision의 ImageNet ResNet-18 초기 가중치를 사용하며, 행동 예측부는 새로 초기화합니다. CPU 순전파 결과는 `lerobot/act_check.json`에 기록합니다. 모델 가중치 갱신 횟수는 0입니다.
+ACT 입력은 거치암·고정 기둥 영상과 `observation.state` 8개 값입니다. 앞 여섯 값은 라디안 단위 관절 상태이며, 마지막 두 값은 −1~+1 범위의 목표 열·행입니다. `action`은 동일 순서 여섯 관절의 라디안 목표입니다. `check`는 학습 분할 통계로 세 분할을 전처리하고, 에피소드 시작과 끝에서 30스텝 행동 묶음과 패딩을 검사합니다. ACT의 시각 인코더에는 torchvision의 ImageNet ResNet-18 초기 가중치를 사용하며, 행동 예측부는 새로 초기화합니다. CPU 순전파 결과는 `lerobot/act_check.json`에 기록합니다. 모델 가중치 갱신 횟수는 0입니다.
 
-`lerobot/train_config.json`은 LeRobot 0.7.0의 학습 설정입니다. 데이터 경로는 저장소 루트 기준이며 초기 설정은 배치 4, 10,000스텝, 1,000스텝마다 체크포인트 저장입니다. 실제 학습 시 기기에 맞게 조정할 수 있습니다. 준비한 인코더 캐시는 `outputs/mujoco/act_prep/torch_cache`이며 `check`가 자동으로 찾습니다. 이후 별도 학습 프로세스에서 이 캐시를 재사용하려면 PowerShell에서 `$env:TORCH_HOME = "$PWD/outputs/mujoco/act_prep/torch_cache"`를 설정합니다.
+`lerobot/train_config.json`은 LeRobot 0.7.0의 학습 설정입니다. 데이터와 학습 저장 경로는 명령을 실행하는 작업 폴더 기준입니다. 초기 설정은 배치 4, 10,000스텝, 1,000스텝마다 체크포인트 저장이며 학습 결과는 `outputs/train/gomoku_act_v1`에 저장합니다. 아래 명령은 저장소 루트에서 실행합니다.
+
+```bash
+python -m lerobot.scripts.lerobot_train --config_path=outputs/mujoco/act_prep_white_fixed/lerobot/train_config.json --output_dir=outputs/train/gomoku_act_v1
+```
+
+명시한 `--output_dir`은 이전에 생성한 설정 파일을 사용할 때도 같은 경로에 저장되도록 합니다. 새 실험에는 `--output_dir=outputs/train/gomoku_act_v2`처럼 새 경로를 지정하고 평가 명령의 체크포인트 경로도 함께 바꿉니다. 기존 학습 폴더를 덮어쓰지 마세요.
+
+Apple Silicon Mac에서 학습할 때는 위 명령 끝에 `--policy.device=mps`를 추가합니다. CPU는 `--policy.device=cpu`, NVIDIA GPU는 `--policy.device=cuda`를 사용합니다. 이 학습 명령에는 `mjpython`이 필요하지 않습니다.
+
+기기에 맞게 배치·스텝 수를 조정할 수 있습니다. `outputs/mujoco/act_prep_white_fixed/torch_cache`에 인코더 캐시를 별도로 준비했다면 `check`가 자동으로 찾습니다. 학습에서도 같은 캐시를 재사용하려면 PowerShell에서는 `$env:TORCH_HOME = "$PWD/outputs/mujoco/act_prep_white_fixed/torch_cache"`, Mac에서는 `export TORCH_HOME="$PWD/outputs/mujoco/act_prep_white_fixed/torch_cache"`를 설정합니다. 별도 캐시가 없으면 torchvision 기본 캐시를 사용하며 처음에는 ImageNet 가중치를 다운로드합니다.
 
 ### 학습한 체크포인트로 착수 평가
+
+ACT 평가의 성공 기준은 **목표 칸 배치**입니다. 큐브 전체의 수평 투영이 목표 칸의 경계(인접 칸 중심 사이의 중간선) 안에 있고, 판 바닥에 접촉하며, 집게에서 분리되어 충분히 멈추면 성공입니다. 기존 돌도 각자의 칸에 남아 있어야 합니다. 중심 오차 2 mm 미만과 높이 오차 ±0.5 mm는 ACT 성공 조건에서 제외하며 `error_mm`, `height_error_mm`는 참고 지표로 기록합니다. 들어 올림 여부 `lifted`도 진단용으로 기록합니다. `seating.within_cell`에 큐브 전체가 칸 안에 들어갔는지, `success_criterion`에 `target_cell`을 저장합니다.
+
+기존 시범의 재생 검증을 유지하기 위해 시범 수집·재생과 기본 IK 대국의 정밀 판정은 그대로 사용합니다. 기존 데이터와 모델을 다시 만들 필요 없이 ACT 평가를 새 출력 폴더로 실행하면 새 기준을 적용합니다. 이전 `result.json`은 자동 변경되지 않습니다. 판정 회귀 검사는 `python -m unittest sim.check_scoring -v`로 실행할 수 있습니다.
 
 프로젝트 루트의 `gomoku-vla` 환경에서 체크포인트의 `pretrained_model` 디렉터리를 지정합니다. 먼저 검증 좌표를 비교하고 모델을 고른 다음, 선택된 체크포인트에만 `--split test`를 사용합니다. `--targets`를 생략하면 해당 분할의 64칸을 모두 시험합니다. `--out`에는 새 디렉터리를 지정합니다.
 
@@ -98,7 +181,15 @@ ACT 입력은 손목·기둥 영상과 `observation.state` 8개 값입니다. �
 python -m sim.act_rollout outputs/train/gomoku_act_v1/checkpoints/010000/pretrained_model --split validation --targets A1 E5 H8 --out outputs/mujoco/act_val_example
 ```
 
-평가기는 `sources.json`에 연결한 원본 MuJoCo 초기 상태를 복원합니다. 체크포인트의 전처리와 정규화 통계로 손목·기둥 영상, 현재 관절값, 목표 좌표를 처리합니다. 한 번의 예측에서 지정된 개수의 관절 명령을 적용하고, 그 뒤의 관측으로 다음 동작을 예측합니다. 기록된 시범과 같은 시간 동안 실행한 뒤 `result.json`에 실제 안착 칸, 집기·분리, 기존 돌 이동, 목표 중심 오차를 저장합니다.
+Apple Silicon Mac에서는 다음과 같이 MPS로 평가합니다. 창을 열지 않는 평가이므로 `python`을 사용합니다.
+
+```bash
+python -m sim.act_rollout outputs/train/gomoku_act_v1/checkpoints/010000/pretrained_model --device mps --split validation --targets A1 E5 H8 --out outputs/mujoco/act_val_mac
+```
+
+기본 장치는 CPU이며 `--device cuda`도 지원합니다. 요청한 GPU를 사용할 수 없으면 오류로 안내하므로 CPU를 쓰려면 `--device cpu`로 다시 실행합니다. 평가 결과의 `device`에 사용한 장치가 기록됩니다.
+
+평가기는 `sources.json`에 연결한 원본 MuJoCo 초기 상태를 복원합니다. 체크포인트의 전처리와 정규화 통계로 거치암·고정 기둥 영상, 현재 관절값, 목표 좌표를 처리합니다. 한 번의 예측에서 지정된 개수의 관절 명령을 적용하고, 그 뒤의 관측으로 다음 동작을 예측합니다. 기록된 시범과 같은 시간 동안 실행한 뒤 `result.json`에 실제 안착 칸, 집기·분리, 기존 돌 이동, 목표 중심 오차를 저장합니다.
 
 기본 대국 UI는 역기구학 제어기로 동작합니다. ACT 자체 성능은 위의 평가 명령으로 측정합니다. 검증 분할에서 `--teacher-prefix 111`을 추가하면 처음 111개 명령을 성공 시범에서 재생한 뒤 ACT에 제어를 넘깁니다. 결과의 `mode`와 각 에피소드의 `handoff`가 보조 실험과 인계 순간의 집기 상태를 표시합니다. 기존 학습 결과를 재평가할 때는 체크포인트와 해당 실험의 원본·분할 데이터를 함께 준비합니다. [첫 ACT 모델 평가와 후속 실험](ACT_BASELINE.md)
 
@@ -114,10 +205,9 @@ simulate.exe .\outputs\mujoco\gomoku.mjb
 | 관측 이름 | 실제 장치 | 위치 |
 | --- | --- | --- |
 | `camera1` | C920 | 관절식 거치암 |
-| `camera2` | INNO1 | 팔로워 집게 고정부 옆 브래킷, 손목 회전과 함께 이동 |
 | `camera3` | INNO2 | 판 건너편 고정 기둥 |
 
-기존 녹화 해상도인 640×480으로 전체 장면과 세 카메라의 PNG를 출력하거나 기본 배치의 물리 검사를 실행할 수 있습니다.
+기존 녹화 해상도인 640×480으로 전체 장면과 두 고정 카메라의 PNG를 출력하거나 기본 배치의 물리 검사를 실행할 수 있습니다.
 
 ```powershell
 python -m sim --render outputs/mujoco
@@ -126,6 +216,10 @@ python -m sim.check_play -v
 ```
 
 물리·대국·시범 녹화 회귀 검사는 설치 후 어디서나 실행할 수 있습니다. 데스크톱에서는 별도로 `python -m unittest sim.check_window`를 실행해 두 창의 클릭 입력과 종료 동작도 검사할 수 있습니다.
+
+Mac의 창 검사는 `mjpython -m unittest sim.check_window`로 실행합니다.
+
+ACT 의존성을 설치한 환경에서는 `python -m unittest sim.check_act_runtime -v`로 학습 저장 경로와 평가 장치 옵션을 검사할 수 있습니다.
 
 ```powershell
 python -m unittest sim.check_scene sim.check_play sim.check_demos
@@ -144,9 +238,9 @@ python -m unittest sim.check_scene sim.check_play sim.check_demos
 | 공급 위치 | 판 중심 기준 X +1, Y +125 mm | 전체 사진의 판과 돌 위치로 추정. 왼쪽 변에서 돌 중심까지 약 35 mm |
 | 고정 렌즈 높이 | 거치암 약 322 mm, 기둥 약 327 mm | 판 외곽을 기준으로 여러 사진의 대응점을 맞춘 추정값 |
 
-11월 27일 전체 사진과 `_03`, `_04`의 판 모서리, 렌즈, 기둥 밑면, 돌 위치를 대조하고 9.9초 영상의 여러 시점에서 설치 방향을 확인했습니다. 고정 카메라의 화각과 화면 회전은 11월 25일 같은 프로젝트의 세 카메라 녹화 첫 프레임을 참고했습니다. 손목 브래킷 오프셋과 광축, 팔로워의 초기 관절각, 조명, 책상 및 주변 모니터 형상은 근사값입니다. 렌즈 왜곡과 실물 서보 응답은 실측 보정 대상입니다.
+11월 27일 전체 사진과 `_03`, `_04`의 판 모서리, 렌즈, 기둥 밑면, 돌 위치를 대조하고 9.9초 영상의 여러 시점에서 설치 방향을 확인했습니다. 고정 카메라의 화각과 화면 회전은 11월 25일 같은 프로젝트의 세 카메라 녹화 첫 프레임을 참고했습니다. 현재 구성에는 손목 카메라가 없습니다. 팔로워의 초기 관절각, 조명, 책상 및 주변 모니터 형상은 근사값입니다. 렌즈 왜곡과 실물 서보 응답은 실측 보정 대상입니다.
 
-배치와 화각은 [layout.json](layout.json)에서 변경할 수 있습니다. 위치는 mm, 각도는 도 단위입니다. 손목 렌즈의 위치와 주시점만 팔로워 `gripper` 링크의 로컬 좌표입니다. 다른 배치 파일은 `python -m sim --layout 파일경로`로 엽니다.
+배치와 화각은 [layout.json](layout.json)에서 변경할 수 있습니다. 위치는 mm, 각도는 도 단위입니다. 현재 두 카메라의 렌즈 위치와 주시점은 세계 좌표입니다. 팔의 출력 부품 색은 `follower.plastic_rgba`로 변경합니다. 다른 배치 파일은 `python -m sim --layout 파일경로`로 엽니다.
 
 ## 물리 모델과 검증
 
@@ -154,6 +248,6 @@ python -m unittest sim.check_scene sim.check_play sim.check_demos
 
 자유 관절을 가진 돌은 중력과 접촉력으로 움직입니다. 판에는 평평한 홈 바닥과 16조각의 볼록 충돌체로 구성한 홈별 테두리가 있습니다. 집게 양쪽의 충돌 메시를 길이 방향으로 나눠 돌이 들어갈 공간을 유지합니다. 팔로워의 관절은 위치 제어기로 구동됩니다. 팔 링크끼리의 충돌은 비활성화했고 책상·판·돌과의 접촉은 활성화했습니다.
 
-기본 배치 검사는 돌을 64개 홈에 각각 낙하시켜 안착 위치를 확인합니다. 공급 위치에서는 집게 양쪽으로 돌을 집어 책상 위 15 mm 이상 들어 올리는지, 손목을 돌렸을 때 손목 카메라만 이동하는지도 확인합니다.
+기본 배치 검사는 돌을 64개 홈에 각각 낙하시켜 안착 위치를 확인합니다. 공급 위치에서는 집게 양쪽으로 돌을 집어 책상 위 15 mm 이상 들어 올리는지, 손목을 돌려도 두 고정 카메라의 위치가 유지되는지 확인합니다.
 
 Python에서는 `from sim.scene import load_scene` 후 `model, data = load_scene()`로 같은 모델과 초기 상태를 얻습니다. 돌의 좌표는 `data.body("stone").xpos`, 착수 목표는 예를 들어 `data.site("D4").xpos`에서 m 단위로 읽습니다. 물리 적분 간격은 2 ms입니다.

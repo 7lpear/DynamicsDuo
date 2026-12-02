@@ -1,6 +1,10 @@
 ﻿"""Single-click game board next to the native MuJoCo viewer."""
 
 import tkinter as tk
+import multiprocessing
+import sys
+import time
+from types import SimpleNamespace
 
 from .game import CELLS
 
@@ -56,3 +60,96 @@ class BoardPanel:
         if self.root is not None:
             self.root.destroy()
             self.root = None
+
+
+def create_board_panel(game):
+    # mjpython runs Python off the Cocoa main thread. Tk must have its own
+    # ordinary Python process on macOS; both windows still share game state.
+    return ProcessBoardPanel(game) if sys.platform == "darwin" else BoardPanel(game)
+
+
+class ProcessBoardPanel:
+    def __init__(self, game):
+        self.game = game
+        context = multiprocessing.get_context("spawn")
+        self.connection, child = context.Pipe()
+        self.process = context.Process(target=_run_panel, args=(child,), daemon=True)
+        self.process.start()
+        child.close()
+        self.root = True
+        self.ready = False
+        self.received_moves = 0
+        self.displayed = None
+
+    def update(self):
+        if self.root is None:
+            return
+        if not self.process.is_alive():
+            code = self.process.exitcode
+            self.close()
+            if code:
+                raise RuntimeError(f"The board window exited with code {code}. Check the Tk installation.")
+            return
+        try:
+            while self.connection.poll():
+                kind, value = self.connection.recv()
+                if kind == "ready":
+                    self.ready = True
+                elif kind == "move":
+                    self.received_moves += 1
+                    self.game.play_cell(value)
+            state = (dict(self.game.match.game.board), self.game.status, self.game.pending)
+            if state != self.displayed:
+                self.connection.send(("state", state))
+                self.displayed = state
+        except (EOFError, BrokenPipeError, ConnectionResetError):
+            self.close()
+
+    def close(self):
+        if self.root is None:
+            return
+        self.root = None
+        try:
+            if self.process.is_alive():
+                try:
+                    self.connection.send(("close", None))
+                except (EOFError, BrokenPipeError, ConnectionResetError):
+                    pass
+                self.process.join(timeout=2)
+                if self.process.is_alive():
+                    self.process.terminate()
+                    self.process.join(timeout=2)
+        finally:
+            self.connection.close()
+
+
+def _run_panel(connection):
+    state = SimpleNamespace(board={})
+    game = SimpleNamespace(match=SimpleNamespace(game=state), status=("", ""), pending=None,
+                           play_cell=lambda cell: connection.send(("move", cell)))
+    panel = None
+    try:
+        panel = BoardPanel(game)
+        panel.update()
+        connection.send(("ready", None))
+        while panel.root is not None:
+            while connection.poll():
+                kind, value = connection.recv()
+                if kind == "close":
+                    panel.close()
+                    return
+                if kind == "state":
+                    state.board, game.status, game.pending = value
+                elif kind == "click":
+                    # Exercise the same Tk binding in cross-process GUI checks.
+                    index = CELLS.index(value)
+                    panel.board.event_generate("<Button-1>", x=40 + 31 * (index % 8),
+                                               y=40 + 31 * (index // 8), when="now")
+            panel.update()
+            time.sleep(.01)
+    except (EOFError, BrokenPipeError, ConnectionResetError):
+        pass
+    finally:
+        if panel is not None:
+            panel.close()
+        connection.close()

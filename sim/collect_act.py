@@ -4,6 +4,8 @@ import argparse
 from concurrent.futures import ProcessPoolExecutor
 from fractions import Fraction
 import json
+import filecmp
+import os
 from pathlib import Path
 
 import mujoco
@@ -14,8 +16,10 @@ from .demos import CAMERAS, FPS, HEIGHT, WIDTH, initial_scene, new_run, record, 
 from .game import CELLS, Game
 
 
-DEFAULT_ROOT = Path("outputs/mujoco/act_prep")
+DEFAULT_ROOT = Path("outputs/mujoco/act_prep_white_fixed")
 PILOT = ["A1", "H1", "A8", "H8", "A4", "H5", "D4", "E5"]
+SINGLE_COUNTS = {"train": 50, "validation": 10, "test": 10}
+RECOVERY_COUNTS = {"train": 20}
 
 
 def board_for(targets, kind, rng):
@@ -47,7 +51,25 @@ def board_for(targets, kind, rng):
     raise ValueError("Could not construct an unfinished neighboring board")
 
 
-def plan(stage, seed):
+def plan(stage, seed, target="E5"):
+    if stage == "recovery":
+        if target not in CELLS:
+            raise ValueError(f"Unknown target: {target}")
+        return [dict(name=f"recovery-train-{i:03d}", split="train",
+                     seed=seed + 1000000 + i, kind="empty", occupied={}, targets=[target],
+                     supply_mm=3., yaw_deg=5., arm_deg=0.,
+                     recovery=("offset", "displaced")[i % 2])
+                for i in range(RECOVERY_COUNTS["train"])]
+    if stage == "single":
+        if target not in CELLS:
+            raise ValueError(f"Unknown target: {target}")
+        groups = []
+        for split, count in SINGLE_COUNTS.items():
+            for index in range(count):
+                groups.append(dict(name=f"single-{split}-{index:03d}", split=split,
+                    seed=seed + 10000 + len(groups), kind="empty", occupied={}, targets=[target],
+                    supply_mm=3., yaw_deg=5., arm_deg=2.))
+        return groups
     if stage == "pilot":
         # The arm and board are identical between these groups. Only the
         # supply pose changes, while goals vary within both groups.
@@ -66,16 +88,39 @@ def plan(stage, seed):
     return groups
 
 
+def share_model_snapshot(root, folder):
+    """Hard-link identical empty-board models while keeping every episode path valid."""
+    model = folder / "scene.mjb"
+    shared = root / "shared_scene.mjb"
+    try:
+        os.link(model, shared)
+    except FileExistsError:
+        if os.path.samefile(model, shared) or not filecmp.cmp(model, shared, shallow=False):
+            return
+        link = folder / ".shared_scene.mjb"
+        try:
+            os.link(shared, link)
+            os.replace(link, model)
+        finally:
+            link.unlink(missing_ok=True)
+
+
 def collect_group(job):
     root, spec = job
     folder = root / spec["name"]
     occupied = spec["occupied"]
     if not folder.exists():
         with new_run(folder) as staging:
-            initial_scene(staging, occupied, **{k: spec[k] for k in ("seed", "supply_mm", "yaw_deg", "arm_deg")})
+            initial_scene(staging, occupied, recovery=spec.get("recovery"),
+                          **{k: spec[k] for k in ("seed", "supply_mm", "yaw_deg", "arm_deg")})
             write_json(staging / "condition.json", spec)
     if json.loads((folder / "condition.json").read_text()) != spec:
         raise ValueError(f"Existing scene differs from the requested condition: {folder}")
+    scene = json.loads((folder / "scene.json").read_text())
+    if scene["cameras"] != list(CAMERAS):
+        raise ValueError(f"Existing scene has a different camera setup: {folder}. Choose a new --root.")
+    if spec["name"].startswith(("single-", "recovery-")):
+        share_model_snapshot(root, folder)
     model = mujoco.MjModel.from_binary_path(str(folder / "scene.mjb"))
     initial = np.load(folder / "initial_state.npy", allow_pickle=False)
     rows = []
@@ -95,7 +140,7 @@ def collect_group(job):
 
 
 def check_pilot(root, rows):
-    # Check alignment, both counterfactuals and all three full video streams
+    # Check alignment, both counterfactuals and both fixed-camera video streams
     # before spending time on the full acquisition.
     for name in ("pilot-0", "pilot-1"):
         first_images = {}
@@ -121,10 +166,17 @@ def check_pilot(root, rows):
         raise ValueError("Pilot pair must change supply pose and preserve the initial arm pose")
 
 
-def collect(root, stage, seed, workers):
-    root = root / stage
+def collect(root, stage, seed, workers, target="E5"):
+    root = root / (f"{stage}_{target}" if stage in ("single", "recovery") else stage)
     root.mkdir(parents=True, exist_ok=True)
-    specs = plan(stage, seed)
+    specs = plan(stage, seed, target)
+    if stage in ("single", "recovery"):
+        counts = SINGLE_COUNTS if stage == "single" else RECOVERY_COUNTS
+        profile = dict(stage=stage, targets=[target], counts_per_target=counts, seed=seed)
+        profile_path = root / "plan.json"
+        if profile_path.exists() and json.loads(profile_path.read_text()) != profile:
+            raise ValueError(f"Existing collection plan differs: {profile_path}. Choose a new --root.")
+        write_json(profile_path, profile)
     jobs = [(root, spec) for spec in specs]
     with ProcessPoolExecutor(max_workers=workers) as pool:
         rows = [row for group in pool.map(collect_group, jobs) for row in group]
@@ -160,7 +212,10 @@ def collect(root, stage, seed, workers):
 
 
 def status(root):
-    for stage, expected in (("pilot", 16), ("full", 320)):
+    stages = [("pilot", 16), ("full", 320)]
+    stages.extend((p.name, sum(SINGLE_COUNTS.values())) for p in sorted(root.glob("single_*")) if p.is_dir())
+    stages.extend((p.name, RECOVERY_COUNTS["train"]) for p in sorted(root.glob("recovery_*")) if p.is_dir())
+    for stage, expected in stages:
         files = [p for p in (root / stage).glob("*/*/episode.json")
                  if not p.parent.name.startswith(".")]
         results = [json.loads(p.read_text())["result"] for p in files]
@@ -170,14 +225,22 @@ def status(root):
         if files:
             latest = max(files, key=lambda p: p.stat().st_mtime)
             print(f"  latest: {latest.parent.relative_to(root)}")
+        if stage.startswith("single_"):
+            for split, expected_count in SINGLE_COUNTS.items():
+                count = sum(json.loads(p.read_text())["result"]["success"] for p in files
+                            if p.parent.parent.name.startswith(f"single-{split}-"))
+                print(f"  {split}: {count}/{expected_count}")
+            dataset = root / f"lerobot_{stage.removeprefix('single_')}"
+            print(f"  LeRobot export: {'ready' if (dataset / 'train_config.json').is_file() else 'pending'}")
     dataset = root / "lerobot"
-    print(f"LeRobot export: {'ready' if (dataset / 'train_config.json').is_file() else 'pending'}")
-    print(f"ACT batch check: {'ready' if (dataset / 'act_check.json').is_file() else 'pending'}")
+    print(f"64-cell LeRobot export: {'ready' if (dataset / 'train_config.json').is_file() else 'pending'}")
+    print(f"64-cell ACT batch check: {'ready' if (dataset / 'act_check.json').is_file() else 'pending'}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=["pilot", "full", "status"])
+    parser.add_argument("stage", choices=["pilot", "full", "single", "recovery", "status"])
+    parser.add_argument("--target", choices=CELLS, default="E5", help="Fixed target for single/recovery (default: E5)")
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
     parser.add_argument("--seed", type=int, default=8101)
     parser.add_argument("--workers", type=int, default=2)
@@ -185,7 +248,7 @@ def main():
     if args.stage == "status":
         status(args.root)
     else:
-        collect(args.root, args.stage, args.seed, args.workers)
+        collect(args.root, args.stage, args.seed, args.workers, args.target)
 
 
 if __name__ == "__main__":

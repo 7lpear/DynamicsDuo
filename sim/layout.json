@@ -1,10 +1,9 @@
 {
   "board": {"width_mm": 180, "thickness_mm": 4, "count": 8, "pitch_mm": 22.5, "pocket_diameter_mm": 18, "pocket_depth_mm": 2},
   "stone": {"supply_xy_mm": [1, 125], "edge_mm": 12, "mass_g": 1.5},
-  "follower": {"base_mm": [-245, -35, -30.08], "yaw_deg": 90, "home_deg": [0, -75, 89, -11, 0, 0]},
+  "follower": {"base_mm": [-245, -35, -30.08], "yaw_deg": 90, "home_deg": [0, -75, 89, -11, 0, 0], "plastic_rgba": [0.92, 0.92, 0.90, 1]},
   "boom": {"camera": "camera1", "lens_mm": [9, 206, 322], "target_mm": [37, 67, 4], "image_right": [-0.997, -0.038, -0.070], "fovy_deg": 41.8,
            "base_mm": [-249, 205, 0], "elbow_mm": [-250, 285, 147]},
   "post": {"camera": "camera3", "lens_mm": [148, -8, 327], "target_mm": [-12, -11, 4], "image_right": [0.004, 1, -0.011], "fovy_deg": 40.7,
-           "base_mm": [168, -30, 0]},
-  "wrist": {"camera": "camera2", "lens_mm": [-6, -57, -7], "target_mm": [-2, -36, -109], "image_right": [1, 0, 0], "fovy_deg": 60}
+           "base_mm": [168, -30, 0]}
 }

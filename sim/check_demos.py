@@ -13,13 +13,36 @@ import mujoco
 import numpy as np
 
 from .control import FPS, SampledTeacher, run_actions
-from .collect_act import plan
+from .collect_act import plan, share_model_snapshot
 from .demos import CAMERAS, initial_scene, new_run, record, replay, restore
 from .game import CELLS
 from .scoring import PlacementJudge
 
 
 class DemoChecks(unittest.TestCase):
+    def test_model_sharing_preserves_bytes_and_keeps_different_models_separate(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folders = [root / name for name in ("first", "same", "different")]
+            for folder, content in zip(folders, (b"model-a", b"model-a", b"model-b")):
+                folder.mkdir()
+                (folder / "scene.mjb").write_bytes(content)
+                share_model_snapshot(root, folder)
+            self.assertTrue((folders[0] / "scene.mjb").samefile(folders[1] / "scene.mjb"))
+            self.assertFalse((folders[0] / "scene.mjb").samefile(folders[2] / "scene.mjb"))
+            (folders[0] / "scene.mjb").unlink()
+            self.assertEqual((folders[1] / "scene.mjb").read_bytes(), b"model-a")
+            self.assertEqual((folders[2] / "scene.mjb").read_bytes(), b"model-b")
+
+    def test_single_target_plan_has_70_distinct_scenes_and_50_10_10_split(self):
+        specs = plan("single", 8101, "E5")
+        self.assertEqual(len(specs), 70)
+        self.assertEqual(len({s["seed"] for s in specs}), 70)
+        self.assertEqual(len({s["name"] for s in specs}), 70)
+        self.assertEqual(Counter(s["split"] for s in specs), {"train": 50, "validation": 10, "test": 10})
+        self.assertTrue(all(s["targets"] == ["E5"] and not s["occupied"] for s in specs))
+        self.assertEqual(specs, plan("single", 8101, "E5"))
+
     def test_full_plan_balances_each_cell_and_keeps_scenes_together(self):
         specs = plan("full", 8101)
         self.assertEqual(specs, plan("full", 8101))

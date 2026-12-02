@@ -29,11 +29,25 @@ class SampledTeacher(Placer):
             yield start + (goal - start) * min(1., tick / (.8 * count))
 
 
-def run_actions(model, data, target, occupied, actions, on_sample=None, after_tick=None):
+class RecoveryTeacher(SampledTeacher):
+    """Open a missed grasp, retreat vertically, then re-localize and pick up."""
+
+    def motion_frames(self, target, stone):
+        current = self.data.qpos[self.qaddr].copy()
+        self.seed = current.copy()
+        yield from self.move(current, .35, 200)
+        gripper = self.data.body("follower_gripper")
+        tip = gripper.xpos + gripper.xmat.reshape(3, 3) @ np.array([0., 0., -.098])
+        yield from self.move(self.pose(tip[:2], max(.045, tip[2] + .025)), .35, 350)
+        # The normal teacher reads the cube position again after this retreat.
+        return (yield from super().motion_frames(target, stone))
+
+
+def run_actions(model, data, target, occupied, actions, on_sample=None, after_tick=None, criterion="precise"):
     """Observe before acting, interpolate, then measure the resulting physics."""
     motors = [model.actuator("follower_" + name).id for name in CHANNELS]
     qaddr = [model.joint("follower_" + name).qposadr[0] for name in CHANNELS]
-    judge = PlacementJudge(model, data)
+    judge = PlacementJudge(model, data, criterion=criterion)
     lifted = False
     previous_step = 0
     for tick, action in enumerate(actions):

@@ -10,13 +10,13 @@ import shutil
 import av
 import numpy as np
 
-from .collect_act import DEFAULT_ROOT
+from .collect_act import DEFAULT_ROOT, RECOVERY_COUNTS, SINGLE_COUNTS
 from .control import CHANNELS, FPS
 from .demos import CAMERAS, HEIGHT, WIDTH, goal_xy, new_run, replay, write_json
 from .game import CELLS
 
 
-VIEWS = ("camera2", "camera3")
+VIEWS = CAMERAS
 SPLITS = ("train", "validation", "test")
 STATE = "observation.state"
 CHUNK = 30
@@ -54,24 +54,35 @@ def feature_spec():
     return features
 
 
-def validate_rows(source, rows, required_counts):
+def scene_path(source, row):
+    stage = row.get("source_stage", source.name)
+    if Path(stage).name != stage or stage in (".", ".."):
+        raise ValueError(f"Invalid source stage: {stage}")
+    return source.parent / stage / row["scene"]
+
+
+def validate_rows(source, rows, required_counts, targets=CELLS):
     scenes = {}
     used_slots = set()
     for row in rows:
+        if row["split"] not in required_counts:
+            raise ValueError(f"Unexpected split: {row['split']}")
         if not row["success"] or not row["replay_verified"] or row["observed"] != row["target"]:
             raise ValueError(f"Unverified training episode: {row}")
         slot = (row["scene"].split("-retry")[0], row["target"])
         if slot in used_slots:
             raise ValueError(f"Duplicate successful slot: {slot}")
         used_slots.add(slot)
-        scene = json.loads((source / row["scene"] / "scene.json").read_text())
+        scene = json.loads((scene_path(source, row) / "scene.json").read_text())
+        if scene["cameras"] != list(CAMERAS):
+            raise ValueError(f"Recording camera setup differs from {CAMERAS}: {row['scene']}. Collect a new dataset.")
         fingerprint = json.dumps([scene["supply_pose_xyz_m_quat_wxyz"], scene["initial_joint_rad"],
                                   scene["occupied"]], sort_keys=True)
         if scenes.setdefault(fingerprint, row["split"]) != row["split"]:
             raise ValueError(f"An initial scene is shared across dataset splits: {row['scene']}")
     for split, required in required_counts.items():
         counts = Counter(r["target"] for r in rows if r["split"] == split)
-        if counts != Counter(dict.fromkeys(CELLS, required)):
+        if counts != Counter(dict.fromkeys(targets, required)):
             raise ValueError(f"Incomplete cell coverage in {split}: {counts}")
 
 
@@ -89,7 +100,7 @@ def export_split(source, output, rows):
     try:
         for index, row in enumerate(rows):
             target = row["target"]
-            ep = source / row["scene"] / target
+            ep = scene_path(source, row) / target
             task = f"Place the white cube in {target}."
             n = row["frames"]
             meta.save_episode_tasks([task])
@@ -127,7 +138,7 @@ def export_split(source, output, rows):
             if index == 0:
                 meta.update_video_info()
             meta.save_episode(index, n, [task], stats, storage)
-            sources.append({"episode_index": index, **row})
+            sources.append({"episode_index": index, "source_stage": source.name, **row})
             if (index + 1) % 16 == 0:
                 print(f"{output.name}: exported {index + 1}/{len(rows)}", flush=True)
     finally:
@@ -138,7 +149,14 @@ def export_split(source, output, rows):
 def export(source, destination):
     attempts = json.loads((source / "manifest.json").read_text())
     rows = [r for r in attempts if r["success"]]
-    validate_rows(source, rows, {"train": 3, "validation": 1, "test": 1})
+    profile_path = source / "plan.json"
+    if profile_path.is_file():
+        profile = json.loads(profile_path.read_text())
+        if profile["stage"] == "recovery":
+            raise ValueError("Recovery is train-only. Use augment with the original single-target recordings.")
+        validate_rows(source, rows, profile["counts_per_target"], profile["targets"])
+    else:
+        validate_rows(source, rows, {"train": 3, "validation": 1, "test": 1})
     with new_run(destination) as staging:
         for split in SPLITS:
             export_split(source, staging / split, [r for r in rows if r["split"] == split])
@@ -157,12 +175,47 @@ def export(source, destination):
         })
 
 
+def augment(source, recovery, destination):
+    source, recovery = (p.expanduser().resolve() for p in (source, recovery))
+    destination = destination.expanduser()
+    if source.parent != recovery.parent:
+        raise ValueError("Original and recovery recordings must share the same parent directory.")
+    base_profile = json.loads((source / "plan.json").read_text())
+    recovery_profile = json.loads((recovery / "plan.json").read_text())
+    targets = base_profile["targets"]
+    if (base_profile["stage"] != "single" or recovery_profile["stage"] != "recovery"
+            or recovery_profile["targets"] != targets):
+        raise ValueError("Use single-target recordings and matching recovery targets.")
+    rows = []
+    for folder, counts in ((source, SINGLE_COUNTS), (recovery, RECOVERY_COUNTS)):
+        accepted = [r for r in json.loads((folder / "manifest.json").read_text()) if r["success"]]
+        validate_rows(folder, accepted, counts, targets)
+        rows.extend({**r, "source_stage": folder.name} for r in accepted)
+    counts = {**SINGLE_COUNTS, "train": SINGLE_COUNTS["train"] + RECOVERY_COUNTS["train"]}
+    validate_rows(source, rows, counts, targets)
+    with new_run(destination) as staging:
+        for split in SPLITS:
+            export_split(source, staging / split, [r for r in rows if r["split"] == split])
+        write_train_config(staging, destination)
+        config_path = staging / "train_config.json"
+        config = json.loads(config_path.read_text())
+        config["output_dir"] = "outputs/train/gomoku_act_recovery_v1"
+        config["job_name"] = "gomoku_act_recovery"
+        write_json(config_path, config)
+        write_json(staging / "collection_report.json", {
+            "accepted": len(rows), "accepted_per_split": dict(Counter(r["split"] for r in rows)),
+            "original_source": source.name, "recovery_source": recovery.name,
+            "synthetic_recovery_initial_states": True,
+        })
+
+
 def write_train_config(folder, destination):
     write_json(folder / "train_config.json", {
         "dataset": {"repo_id": "local/gomoku_act_train", "root": (destination / "train").as_posix(),
                     "video_backend": "pyav", "use_imagenet_stats": False, "eval_split": 0.0},
         "policy": {"type": "act", "chunk_size": CHUNK, "n_action_steps": 5, "push_to_hub": False,
                    "pretrained_backbone_weights": "ResNet18_Weights.IMAGENET1K_V1"},
+        "output_dir": "outputs/train/gomoku_act_v1",
         "batch_size": 4, "num_workers": 0, "steps": 10000, "save_freq": 1000,
         "env_eval_freq": 0, "job_name": "gomoku_act", "seed": 8101,
     })
@@ -185,6 +238,8 @@ def check(destination):
         torch.hub.set_dir(str(local_hub))
     cfg = TrainPipelineConfig.from_pretrained(destination / "train_config.json", local_files_only=True)
     cfg.policy.device = "cpu"
+    # A forward-only check must remain usable after the configured training run exists.
+    cfg.output_dir = None
     cfg.validate()
     report = {"optimizer_steps": 0, "backbone_for_check": cfg.policy.pretrained_backbone_weights,
               "camera_inputs": list(VIEWS), "splits": {}}
@@ -221,12 +276,17 @@ def check(destination):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=["export", "check"])
+    parser.add_argument("operation", choices=["export", "augment", "check"])
     parser.add_argument("--source", type=Path, default=DEFAULT_ROOT / "full")
+    parser.add_argument("--recovery", type=Path, help="Recovery recordings for augment")
     parser.add_argument("--dataset", type=Path, default=DEFAULT_ROOT / "lerobot")
     args = parser.parse_args()
     if args.operation == "export":
         export(args.source, args.dataset)
+    elif args.operation == "augment":
+        if args.recovery is None:
+            parser.error("augment requires --recovery")
+        augment(args.source, args.recovery, args.dataset)
     else:
         check(args.dataset)
 

@@ -5,7 +5,7 @@ import unittest
 import mujoco
 import numpy as np
 
-from .scene import load_scene
+from .scene import CAMERAS, load_scene
 
 
 class SceneChecks(unittest.TestCase):
@@ -21,13 +21,27 @@ class SceneChecks(unittest.TestCase):
 
     def test_camera_mounts(self):
         d = self.data
+        self.assertEqual(tuple(self.model.cam(i).name for i in range(self.model.ncam)), CAMERAS)
+        with self.assertRaises(KeyError):
+            self.model.body("camera2_mount")
         poses = d.cam_xpos.copy()
         d.joint("follower_wrist_roll").qpos[:] += .5
         mujoco.mj_forward(self.model, d)
         for name in ("camera1", "camera3"):
             np.testing.assert_allclose(d.cam(name).xpos, poses[self.model.cam(name).id])
-        self.assertGreater(np.linalg.norm(d.cam("camera2").xpos -
-                                         poses[self.model.cam("camera2").id]), .01)
+
+    def test_printed_arm_parts_are_white_and_motors_remain_dark(self):
+        plastic, motors = [], []
+        for i in range(self.model.ngeom):
+            geom = self.model.geom(i)
+            if (geom.type.item() != mujoco.mjtGeom.mjGEOM_MESH or geom.group.item() == 3
+                    or not self.model.body(geom.bodyid.item()).name.startswith("follower_")):
+                continue
+            name = self.model.mesh(geom.dataid.item()).name
+            (motors if name.startswith("sts3215") else plastic).append(geom.rgba.copy())
+        self.assertTrue(plastic and motors)
+        np.testing.assert_allclose(plastic, np.tile([.92, .92, .90, 1], (len(plastic), 1)), atol=1e-6)
+        np.testing.assert_allclose(motors, np.tile([.16, .16, .17, 1], (len(motors), 1)), atol=1e-6)
 
     def test_all_pockets_support_the_stone(self):
         d = self.data

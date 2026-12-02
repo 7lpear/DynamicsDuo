@@ -12,7 +12,7 @@ def main():
     parser.add_argument("--layout", type=Path, default=DEFAULT_LAYOUT)
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--render", type=Path, metavar="DIRECTORY",
-                        help="Save an overview and three RGB camera images, then exit.")
+                        help="Save an overview and all configured RGB camera images, then exit.")
     output.add_argument("--export-mjb", type=Path, metavar="FILE",
                         help="Save a self-contained model for the standalone MuJoCo simulator.")
     args = parser.parse_args()
@@ -35,8 +35,8 @@ def main():
     overview.azimuth = 83
     overview.elevation = -34
     with mujoco.Renderer(model, 480, 640) as renderer:
-        for name, camera in (("overview", overview), ("camera1", "camera1"),
-                             ("camera2", "camera2"), ("camera3", "camera3")):
+        cameras = [(model.cam(i).name, model.cam(i).name) for i in range(model.ncam)]
+        for name, camera in [("overview", overview), *cameras]:
             renderer.update_scene(data, camera=camera)
             path = args.render / f"{name}.png"
             Image.fromarray(renderer.render()).save(path)
