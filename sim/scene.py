@@ -208,7 +208,7 @@ def add_tray(world, assets, cfg):
                          euler=numbers([0, 0, yaw]), mocap="true")
     print_mesh(assets, "printed_tray", cfg["mesh"])
     ET.SubElement(tray, "geom", name="tray_surface", type="mesh", mesh="printed_tray",
-                  rgba=".27 .47 .42 1", contype="0", conaffinity="0")
+                  rgba=numbers(cfg.get("rgba", [.27, .47, .42, 1])), contype="0", conaffinity="0")
     # Separate convex pieces keep the low walls from filling the open interior.
     with np.load(WORKCELL_ASSETS / cfg["collision"]) as parts:
         for key, vertices in parts.items():
@@ -220,6 +220,10 @@ def add_tray(world, assets, cfg):
     rotation = np.array([[np.cos(yaw), -np.sin(yaw)], [np.sin(yaw), np.cos(yaw)]])
     xy = center[:2] + metres(cfg["slots_xy_mm"]) @ rotation.T
     support = cfg["floor_height_mm"] if "floor_height_mm" in cfg else cfg["pad_height_mm"]
+    if len(xy) == 1:
+        position = metres([*cfg["slots_xy_mm"][0], support])
+        ET.SubElement(tray, "site", name="single_tray_supply", pos=numbers(position),
+                      size=".001", rgba="0 0 0 0")
     return [(*point, center[2] + support / 1000) for point in xy], yaw
 
 
@@ -239,10 +243,11 @@ def add_table(world, table):
     if "height_mm" in table:
         # Only the outer desk dimensions were measured. Inset square legs
         # leave the working edge clear for the arm's clamp.
+        leg_color = numbers(table.get("leg_rgba", [.38, .39, .40, 1]))
         for i, x in enumerate((x0 + .035, x1 - .035)):
             for j, y in enumerate((y0 + .035, y1 - .035)):
                 box(world, [x, y, -(height+thickness)/2], [.014, .014, (height-thickness)/2],
-                    ".38 .39 .40 1", name=f"table_leg_{i}_{j}")
+                    leg_color, name=f"table_leg_{i}_{j}")
     box(world, [0, 0, -height-.01], [2, 2, .01], ".47 .46 .44 1", name="floor")
 
 
@@ -314,11 +319,13 @@ def load_scene(layout=DEFAULT_LAYOUT, *, occupied=None, stone_color="white",
         if "pickup_tip_height_mm" in cfg["tray"]:
             ET.SubElement(ET.SubElement(root, "custom"), "numeric", name="tray_pick_tip_height",
                           data=str(cfg["tray"]["pickup_tip_height_mm"] / 1000))
-        hand_slots = [(*xy, 0.) for xy in metres(cfg["hand_stock_xy_mm"])]
+        hand_slots = [(*xy, 0.) for xy in metres(cfg.get("hand_stock_xy_mm", []))]
         hand_color = "black" if stone_color == "white" else "white"
         history = {} if reserve_cubes else (occupied or {})
         for color, slots, angle in ((stone_color, tray_slots, yaw), (hand_color, hand_slots, 0.)):
             used = list(history.values()).count(color)
+            if color == stone_color and len(slots) == 1:
+                used = 0
             for index in range(used, len(slots)):
                 name = ("stone" if not reserve_cubes and color == stone_color and index == used
                         else stock_name(color, index))

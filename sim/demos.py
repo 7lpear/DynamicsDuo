@@ -58,23 +58,6 @@ def new_run(destination):
             shutil.rmtree(run)
 
 
-def shift_loaded_tray(model, data, xy_offset, yaw=0.):
-    """Move the fixture and all loaded stones together about the active pickup."""
-    tray = model.body("supply_tray").mocapid.item()
-    pivot = data.joint("stone_free").qpos[:2].copy()
-    rot = np.array([[np.cos(yaw), -np.sin(yaw)], [np.sin(yaw), np.cos(yaw)]])
-    delta_quat = np.array([np.cos(yaw / 2), 0, 0, np.sin(yaw / 2)])
-    def transform(pos, quat):
-        pos[:2] = pivot + xy_offset + rot @ (pos[:2] - pivot)
-        mujoco.mju_mulQuat(quat, delta_quat, quat.copy())
-    transform(data.mocap_pos[tray], data.mocap_quat[tray])
-    for i in range(model.njnt):
-        name = model.joint(i).name
-        if name == "stone_free" or name.startswith("stock_white_"):
-            pose = data.joint(name).qpos
-            transform(pose[:3], pose[3:])
-
-
 def initial_scene(run, occupied, *, seed=0, supply_mm=0., yaw_deg=0., arm_deg=0., recovery=None):
     if seed < 0 or not all(np.isfinite(x) and x >= 0 for x in (supply_mm, yaw_deg, arm_deg)):
         raise ValueError("Use a nonnegative seed and finite, nonnegative jitter limits.")
@@ -85,7 +68,9 @@ def initial_scene(run, occupied, *, seed=0, supply_mm=0., yaw_deg=0., arm_deg=0.
     xy_offset = rng.uniform(-supply_mm, supply_mm, 2)
     yaw = np.deg2rad(rng.uniform(-yaw_deg, yaw_deg))
     cube_pose = data.joint("stone_free").qpos
-    shift_loaded_tray(model, data, xy_offset / 1000, yaw)
+    cube_pose[:2] += xy_offset / 1000
+    delta_quat = np.array([np.cos(yaw / 2), 0, 0, np.sin(yaw / 2)])
+    mujoco.mju_mulQuat(cube_pose[3:], delta_quat, cube_pose[3:].copy())
     arm_offset = rng.uniform(-arm_deg, arm_deg, 5)
     for name, delta in zip(CHANNELS[:-1], arm_offset, strict=True):
         joint = model.joint("follower_" + name)
@@ -100,7 +85,7 @@ def initial_scene(run, occupied, *, seed=0, supply_mm=0., yaw_deg=0., arm_deg=0.
         angle = rng.uniform(-np.pi, np.pi)
         offset = rng.uniform(.007, .011) * np.array([np.cos(angle), np.sin(angle)])
         if recovery == "displaced":
-            shift_loaded_tray(model, data, offset)
+            cube_pose[:2] += offset
             approach_xy = nominal_xy
         else:
             approach_xy = nominal_xy + offset
@@ -122,6 +107,7 @@ def initial_scene(run, occupied, *, seed=0, supply_mm=0., yaw_deg=0., arm_deg=0.
         "channels": list(CHANNELS), "units": "rad", "cube_color": "white",
         "recovery": recovery_details,
         "seed": seed, "jitter_limits": {"supply_mm": supply_mm, "yaw_deg": yaw_deg, "arm_deg": arm_deg},
+        "supply_jitter": "stone_only",
         "supply_pose_xyz_m_quat_wxyz": cube_pose.tolist(),
         "initial_joint_rad": [float(data.joint("follower_" + n).qpos[0]) for n in CHANNELS],
         "occupied": occupied, "cameras": list(CAMERAS), "image_size_wh": [WIDTH, HEIGHT],

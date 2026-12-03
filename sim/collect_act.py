@@ -23,6 +23,7 @@ DEFAULT_TARGET = "B2"
 SINGLE_COUNTS = {"train": 50, "validation": 10, "test": 10}
 RECOVERY_COUNTS = {"train": 20}
 FULL_FOLDER = "full_50_20"
+FULL_STONE_JITTER_MM = 5.
 FULL_BASIC_PER_CELL = SINGLE_COUNTS["train"]
 FULL_RECOVERY_PER_CELL = RECOVERY_COUNTS["train"]
 FULL_COUNTS = {"train": FULL_BASIC_PER_CELL + FULL_RECOVERY_PER_CELL, "test": 10}
@@ -74,7 +75,7 @@ def plan(stage, seed, target=DEFAULT_TARGET):
                 if is_recovery or (kind == "clear" and cell == DEFAULT_TARGET):
                     kind = "empty"
                 spec = dict(name=f"full-{split}-{cell}-{repeat:02d}", split=split,
-                            seed=scene_seed, kind=kind, targets=[cell], supply_mm=3.,
+                            seed=scene_seed, kind=kind, targets=[cell], supply_mm=FULL_STONE_JITTER_MM,
                             yaw_deg=5., arm_deg=0. if is_recovery else 2.,
                             occupied=board_for(cell, kind, np.random.default_rng(scene_seed)))
                 if is_recovery:
@@ -116,6 +117,8 @@ def collect_group(job):
         raise ValueError(f"Existing scene has a different camera setup: {folder}. Choose a new --root.")
     if scene.get("board_size") != BOARD_SIZE:
         raise ValueError(f"Existing scene has a different board size: {folder}. Choose a new --root.")
+    if scene.get("supply_jitter") != "stone_only":
+        raise ValueError(f"Existing scene uses a different supply randomization: {folder}. Choose a new --root.")
     if scene.get("workcell") != DEFAULT_WORKCELL:
         raise ValueError(f"Existing scene uses another physical workcell: {folder}. Choose a new --root.")
     if spec["name"].startswith(("single-", "recovery-")):

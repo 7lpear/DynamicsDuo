@@ -21,6 +21,8 @@ class Match:
         self.model = self.data = None
         self.placed = set()
         self.checkpoint = None
+        self.tray_color = None
+        self.single_tray_site = -1
         self.device = device
         self.arm_model = self.arm_policy = None
         self.set_models(board_model, arm_model)
@@ -52,12 +54,30 @@ class Match:
         self.model.body_gravcomp[self.model.body(name).id] = int(color is None)
         self.model.geom(name + "_print").rgba[:] = CUBE_RGBA[color] if color else 0
 
+    def _uses_single_tray(self, color):
+        return self.single_tray_site >= 0 and color == self.tray_color
+
+    def _refill_tray(self, color):
+        if not self._uses_single_tray(color):
+            return
+        site = self.model.site(self.single_tray_site)
+        name = stock_name(color, 0)
+        stock = self.data.joint(name + "_free")
+        stock.qpos[:] = [*self.data.site(site.id).xpos, *self.data.xquat[site.bodyid.item()]]
+        stock.qvel[:] = 0
+        self._show_stone(name, color)
+
     def _take_stone(self, cell, color, *, by_hand=False):
         used = sum(self.game.board[c] == color for c in self.placed)
-        source = stock_name(color, used)
+        source = stock_name(color, 0 if self._uses_single_tray(color) else used)
         name = "at_" + cell
-        stock = self.data.joint(source + "_free")
         active = self.data.joint(name + "_free")
+        if by_hand and mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, source + "_free") < 0:
+            active.qpos[:] = [*self.data.site(cell).xpos, 1, 0, 0, 0]
+            active.qvel[:] = 0
+            self._show_stone(name, color)
+            return None
+        stock = self.data.joint(source + "_free")
         # Keep cell body names stable for recording and scoring. Hand over the
         # stock stone's actual pose and velocity, including any earlier disturbance.
         parked_pose = active.qpos.copy()
@@ -76,9 +96,12 @@ class Match:
         """Introduce newly entered moves, leaving all existing cubes in place."""
         if self.model is None:
             self.model, self.data = load_scene(reserve_cubes=True, stone_color=robot_color)
+            self.tray_color = robot_color
+            self.single_tray_site = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, "single_tray_supply")
         for cell, color in self.game.board.items():
             if cell not in self.placed:
                 self._take_stone(cell, color, by_hand=True)
+                self._refill_tray(color)
                 self.placed.add(cell)
         mujoco.mj_forward(self.model, self.data)
 
@@ -122,6 +145,9 @@ class Match:
             game.play(target)
             self.placed.add(target)
             self.checkpoint = None
+            if not game.outcome:
+                self._refill_tray(color)
+                mujoco.mj_forward(model, data)
         if image:
             path = Path(image)
             path.parent.mkdir(parents=True, exist_ok=True)
