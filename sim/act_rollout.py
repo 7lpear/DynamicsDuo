@@ -2,7 +2,7 @@
 
 import argparse
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import json
 from pathlib import Path
 from random import Random
@@ -17,7 +17,7 @@ from lerobot.policies.factory import make_pre_post_processors
 
 from .act_data import STATE, VIEWS
 from .collect_act import DEFAULT_ROOT
-from .control import CHANNELS, action_frames, run_actions
+from .control import CHANNELS, action_frames, finish_frames
 from .demos import HEIGHT, WIDTH, goal_xy, new_run, restore, write_json
 from .grasp_guard import GraspGuard
 from .scene import board_cells
@@ -117,14 +117,20 @@ class PlacementPolicy:
 
     def rollout(self, model, data, renderer, target, occupied, frames, *, prefix=None, after_tick=None,
                 grasp_guard="off"):
+        stream = self._rollout_frames(model, data, renderer, target, occupied, frames, "stone",
+                                      prefix=prefix, grasp_guard=grasp_guard)
+        return finish_frames(stream, after_tick)
+
+    def _rollout_frames(self, model, data, renderer, target, occupied, frames, stone, *,
+                        prefix=None, grasp_guard="off"):
         if grasp_guard != "retry":
-            return self._rollout_attempt(model, data, renderer, target, occupied, frames,
-                                         prefix=prefix, after_tick=after_tick, grasp_guard=grasp_guard)
+            return (yield from self._attempt_frames(model, data, renderer, target, occupied, frames, stone,
+                                                    prefix=prefix, grasp_guard=grasp_guard))
         if prefix is not None:
             raise ValueError("Grasp guard retry cannot use a teacher prefix")
 
-        first = self._rollout_attempt(model, data, renderer, target, occupied, frames,
-                                      after_tick=after_tick, grasp_guard="stop")
+        first = yield from self._attempt_frames(model, data, renderer, target, occupied, frames, stone,
+                                                grasp_guard="stop")
         first_guard = first["grasp_guard"]
         first_guard["mode"] = "retry"
         if first_guard["failure"] != "empty_grasp":
@@ -132,14 +138,14 @@ class PlacementPolicy:
             return first
 
         print("  empty grasp: retrying from the current pose", flush=True)
-        result = self._rollout_attempt(model, data, renderer, target, occupied, frames,
-                                       after_tick=after_tick, grasp_guard="stop")
+        result = yield from self._attempt_frames(model, data, renderer, target, occupied, frames, stone,
+                                                 grasp_guard="stop")
         result["grasp_guard"].update(mode="retry", retries=1, first_attempt=first_guard)
         result["_first_guard_samples"] = first["_guard_samples"]
         return result
 
-    def _rollout_attempt(self, model, data, renderer, target, occupied, frames, *,
-                         prefix=None, after_tick=None, grasp_guard="off"):
+    def _attempt_frames(self, model, data, renderer, target, occupied, frames, stone, *,
+                        prefix=None, grasp_guard="off"):
         self.policy.reset()
         handoff = {}
         guard = None if grasp_guard == "off" else GraspGuard(model, data, grasp_guard)
@@ -156,7 +162,7 @@ class PlacementPolicy:
                     executed += 1
                     yield action
                 handoff.update(teacher_frames=len(prefix),
-                               lifted_at_handoff=bool(PlacementJudge(model, data).is_lifted("stone")))
+                               lifted_at_handoff=bool(PlacementJudge(model, data).is_lifted(stone)))
             while executed < frames and not (guard is not None and guard.stopped):
                 chunk = self.commands(model, data, renderer, target)
                 for action in chunk:
@@ -167,20 +173,21 @@ class PlacementPolicy:
                     executed += 1
                     yield action
 
-        def after_action(timestamp):
-            if guard is not None:
-                guard.observe()
-            if after_tick is not None:
-                after_tick(timestamp)
-
-        stream = actions()
-        try:
-            result = run_actions(model, data, target, occupied, stream, after_tick=after_action,
-                                 criterion="target_cell")
-        finally:
-            # In particular, drop any unconsumed actions from a cancelled chunk.
-            stream.close()
-            self.policy.reset()
+        with closing(actions()) as actions_stream, closing(action_frames(
+            model, data, target, occupied, actions_stream, criterion="target_cell", stone=stone
+        )) as simulation:
+            try:
+                while True:
+                    try:
+                        timestamp = next(simulation)
+                    except StopIteration as done:
+                        result = done.value
+                        break
+                    if guard is not None:
+                        guard.observe()
+                    yield timestamp
+            finally:
+                self.policy.reset()
         if guard is not None:
             result["grasp_guard"] = guard.finish(budget_exhausted=executed >= frames)
             result["_guard_samples"] = guard.samples
@@ -192,20 +199,13 @@ class PlacementPolicy:
 
     def placement_frames(self, model, data, target, occupied, stone):
         """Yield each physics tick so the game window can update during a move."""
-        self.policy.reset()
-        try:
-            with mujoco.Renderer(model, HEIGHT, WIDTH) as renderer:
-                def actions():
-                    remaining = DEMO_FRAMES
-                    while remaining:
-                        chunk = self.commands(model, data, renderer, target)[:remaining]
-                        remaining -= len(chunk)
-                        yield from chunk
-
-                return (yield from action_frames(model, data, target, occupied, actions(),
-                                                 criterion="target_cell", stone=stone))
-        finally:
-            self.policy.reset()
+        with mujoco.Renderer(model, HEIGHT, WIDTH) as renderer:
+            result = yield from self._rollout_frames(model, data, renderer, target, occupied,
+                                                     DEMO_FRAMES, stone, grasp_guard="retry")
+        # The interactive move log needs summaries, not per-tick telemetry.
+        result.pop("_guard_samples", None)
+        result.pop("_first_guard_samples", None)
+        return result
 
 
 def shuffled_target_rounds(rows, seed):

@@ -1,12 +1,13 @@
 """Grasp state-machine and local action-chunk cancellation regressions."""
 
+from contextlib import nullcontext
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 import numpy as np
 
-from .control import CHANNELS
+from .control import CHANNELS, finish_frames
 from .grasp_guard import GraspGuard
 from .act_rollout import PlacementPolicy
 
@@ -109,16 +110,16 @@ class GraspGuardChecks(unittest.TestCase):
         policy.commands = Mock(return_value=chunk)
         sent = []
 
-        def advance(model, data, target, occupied, actions, *, after_tick, criterion):
+        def advance(model, data, target, occupied, actions, *, criterion, stone):
             for action in actions:
                 sent.append(action.copy())
                 data.ctrl[:] = action
                 data.qpos[-1] = -.05
                 data.time += 1 / 30
-                after_tick(data.time)
+                yield data.time
             return dict(status="placed", success=True)
 
-        with patch("sim.act_rollout.run_actions", side_effect=advance):
+        with patch("sim.act_rollout.action_frames", side_effect=advance):
             result = policy.rollout(self.model, self.data, None, "E5", {}, 12, grasp_guard="stop")
         self.assertIsNone(result["grasp_guard"]["failure"])
         policy.commands.assert_called_once()
@@ -130,21 +131,50 @@ class GraspGuardChecks(unittest.TestCase):
         policy.policy = Mock()
         policy.commands = Mock(return_value=np.tile(self.close, (30, 1)))
 
-        def advance(model, data, target, occupied, actions, *, after_tick, criterion):
+        def advance(model, data, target, occupied, actions, *, criterion, stone):
             for action in actions:
                 data.ctrl[:] = action
                 data.qpos[-1] = action[-1]
                 data.time += 1 / 30
-                after_tick(data.time)
+                yield data.time
             return dict(status="grasp_failed", success=False)
 
-        with patch("sim.act_rollout.run_actions", side_effect=advance):
+        with patch("sim.act_rollout.action_frames", side_effect=advance):
             result = policy.rollout(self.model, self.data, None, "E5", {}, 60, grasp_guard="stop")
         self.assertEqual(result["status"], "grasp_guard_stopped")
         self.assertEqual(result["grasp_guard"]["failure"], "empty_grasp")
         self.assertLess(result["grasp_guard"]["executed_frames"], 30)
         policy.commands.assert_called_once()
         np.testing.assert_array_equal(self.data.ctrl, self.data.qpos)
+
+
+    def test_game_retries_empty_grasp_once_using_the_active_stone(self):
+        policy = PlacementPolicy.__new__(PlacementPolicy)
+        policy.policy = Mock()
+        closed = np.tile(self.close, (30, 1))
+        reopen_then_close = np.vstack((np.array([0., 0., 0., 0., 0., .35]), closed[:-1]))
+        policy.commands = Mock(side_effect=[closed, reopen_then_close])
+        seen = []
+
+        def advance(model, data, target, occupied, actions, *, criterion, stone):
+            seen.append(stone)
+            for action in actions:
+                data.ctrl[:] = action
+                data.qpos[-1] = action[-1]
+                data.time += 1 / 30
+                yield data.time
+            return dict(status="grasp_failed", success=False)
+
+        with patch("sim.act_rollout.mujoco.Renderer", return_value=nullcontext()), \
+                patch("sim.act_rollout.action_frames", side_effect=advance):
+            stream = policy.placement_frames(self.model, self.data, "B2", {}, "at_B2")
+            result = finish_frames(stream)
+        self.assertEqual(seen, ["at_B2", "at_B2"])
+        self.assertEqual(policy.commands.call_count, 2)
+        self.assertEqual(result["status"], "grasp_guard_stopped")
+        self.assertEqual(result["grasp_guard"]["retries"], 1)
+        self.assertEqual(result["grasp_guard"]["first_attempt"]["failure"], "empty_grasp")
+        self.assertNotIn("_guard_samples", result)
 
 
 if __name__ == "__main__":
