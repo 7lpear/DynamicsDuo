@@ -15,6 +15,7 @@ import av
 
 from .demos import CAMERAS, FPS, HEIGHT, WIDTH, initial_scene, new_run, record, replay, write_json
 from .game import BOARD_SIZE, CELLS
+from .scene import DEFAULT_WORKCELL
 
 
 DEFAULT_ROOT = Path("outputs/mujoco/act_prep_tictactoe")
@@ -115,6 +116,8 @@ def collect_group(job):
         raise ValueError(f"Existing scene has a different camera setup: {folder}. Choose a new --root.")
     if scene.get("board_size") != BOARD_SIZE:
         raise ValueError(f"Existing scene has a different board size: {folder}. Choose a new --root.")
+    if scene.get("workcell") != DEFAULT_WORKCELL:
+        raise ValueError(f"Existing scene uses another physical workcell: {folder}. Choose a new --root.")
     if spec["name"].startswith(("single-", "recovery-")):
         share_model_snapshot(root, folder)
     if spec["name"].startswith("full-"):

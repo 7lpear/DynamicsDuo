@@ -52,6 +52,8 @@ def watch_scene(model, data, enabled):
         display.qpos[:] = data.qpos
         display.qvel[:] = data.qvel
         display.ctrl[:] = data.ctrl
+        display.mocap_pos[:] = data.mocap_pos
+        display.mocap_quat[:] = data.mocap_quat
         mujoco.mj_forward(model, display)
 
     copy_state()

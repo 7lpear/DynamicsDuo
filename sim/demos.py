@@ -17,7 +17,7 @@ import numpy as np
 
 from .control import CHANNELS, FPS, RecoveryTeacher, SampledTeacher, run_actions
 from .game import BOARD_SIZE, CELLS, COLUMNS, Game, cells_for
-from .scene import CAMERAS, board_cells, load_scene
+from .scene import CAMERAS, DEFAULT_WORKCELL, board_cells, load_scene
 from .scoring import PlacementJudge
 
 
@@ -58,6 +58,23 @@ def new_run(destination):
             shutil.rmtree(run)
 
 
+def shift_loaded_tray(model, data, xy_offset, yaw=0.):
+    """Move the fixture and all loaded stones together about the active pickup."""
+    tray = model.body("supply_tray").mocapid.item()
+    pivot = data.joint("stone_free").qpos[:2].copy()
+    rot = np.array([[np.cos(yaw), -np.sin(yaw)], [np.sin(yaw), np.cos(yaw)]])
+    delta_quat = np.array([np.cos(yaw / 2), 0, 0, np.sin(yaw / 2)])
+    def transform(pos, quat):
+        pos[:2] = pivot + xy_offset + rot @ (pos[:2] - pivot)
+        mujoco.mju_mulQuat(quat, delta_quat, quat.copy())
+    transform(data.mocap_pos[tray], data.mocap_quat[tray])
+    for i in range(model.njnt):
+        name = model.joint(i).name
+        if name == "stone_free" or name.startswith("stock_white_"):
+            pose = data.joint(name).qpos
+            transform(pose[:3], pose[3:])
+
+
 def initial_scene(run, occupied, *, seed=0, supply_mm=0., yaw_deg=0., arm_deg=0., recovery=None):
     if seed < 0 or not all(np.isfinite(x) and x >= 0 for x in (supply_mm, yaw_deg, arm_deg)):
         raise ValueError("Use a nonnegative seed and finite, nonnegative jitter limits.")
@@ -68,8 +85,7 @@ def initial_scene(run, occupied, *, seed=0, supply_mm=0., yaw_deg=0., arm_deg=0.
     xy_offset = rng.uniform(-supply_mm, supply_mm, 2)
     yaw = np.deg2rad(rng.uniform(-yaw_deg, yaw_deg))
     cube_pose = data.joint("stone_free").qpos
-    cube_pose[:2] += xy_offset / 1000
-    cube_pose[3:] = [np.cos(yaw / 2), 0, 0, np.sin(yaw / 2)]
+    shift_loaded_tray(model, data, xy_offset / 1000, yaw)
     arm_offset = rng.uniform(-arm_deg, arm_deg, 5)
     for name, delta in zip(CHANNELS[:-1], arm_offset, strict=True):
         joint = model.joint("follower_" + name)
@@ -84,12 +100,12 @@ def initial_scene(run, occupied, *, seed=0, supply_mm=0., yaw_deg=0., arm_deg=0.
         angle = rng.uniform(-np.pi, np.pi)
         offset = rng.uniform(.007, .011) * np.array([np.cos(angle), np.sin(angle)])
         if recovery == "displaced":
-            cube_pose[:2] += offset
+            shift_loaded_tray(model, data, offset)
             approach_xy = nominal_xy
         else:
             approach_xy = nominal_xy + offset
         teacher = SampledTeacher(model, data)
-        joints = teacher.pose(approach_xy, rng.uniform(.018, .024))
+        joints = teacher.pose(approach_xy, cube_pose[2] + rng.uniform(.018, .024))
         for name, value in zip(CHANNELS, np.r_[joints, .18], strict=True):
             data.joint("follower_" + name).qpos[:] = value
             data.ctrl[model.actuator("follower_" + name).id] = value
@@ -109,7 +125,7 @@ def initial_scene(run, occupied, *, seed=0, supply_mm=0., yaw_deg=0., arm_deg=0.
         "supply_pose_xyz_m_quat_wxyz": cube_pose.tolist(),
         "initial_joint_rad": [float(data.joint("follower_" + n).qpos[0]) for n in CHANNELS],
         "occupied": occupied, "cameras": list(CAMERAS), "image_size_wh": [WIDTH, HEIGHT],
-        "board_size": BOARD_SIZE,
+        "board_size": BOARD_SIZE, "workcell": DEFAULT_WORKCELL,
         "goal_axes": [f"column A=-1 through {COLUMNS[-1]}=+1", f"row 1=-1 through {BOARD_SIZE}=+1"],
     })
     return model, state

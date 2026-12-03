@@ -30,8 +30,8 @@ class CellGoalChecks(unittest.TestCase):
                 self.assertEqual(result["success"], expected)
 
     def test_cube_overlapping_cell_boundary_is_rejected(self):
-        self.position(.010, 0.)
         judge = PlacementJudge(self.model, self.data, criterion="target_cell")
+        self.position(judge.half_cell[0] - .003, 0.)
         with patch.object(judge, "contacts", return_value={judge.floor}):
             self.assertEqual(judge.seating_details("stone")["nearest"], "B2")
             self.assertFalse(judge.seating_details("stone")["within_cell"])

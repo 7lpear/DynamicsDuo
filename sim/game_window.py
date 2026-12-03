@@ -143,7 +143,7 @@ class NativeGame:
 
 
 def run_window(match, *, target=None, image=None, model_dir=Path("models")):
-    match.sync_board()
+    match.sync_board(robot_color=match.game.turn if target else "white")
     retry = Event()
 
     def key_pressed(key):

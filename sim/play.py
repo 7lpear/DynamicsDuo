@@ -12,7 +12,7 @@ from .board_policy import BUNDLED_BOARD, BoardPolicy
 from .control import finish_frames
 from .game import Game
 from .placement import Placer
-from .scene import CUBE_RGBA, load_scene
+from .scene import CUBE_RGBA, load_scene, stock_name
 
 
 class Match:
@@ -48,21 +48,37 @@ class Match:
     def choose_move(self):
         return self.board_policy.choose_move(self.game) if self.board_policy else self.game.choose_move()
 
-    def _activate(self, cell, location, color):
-        name = "at_" + cell
-        self.model.body_gravcomp[self.model.body(name).id] = 0
-        self.model.geom(name).rgba[:] = CUBE_RGBA[color]
-        joint = self.data.joint(name + "_free")
-        joint.qpos[:] = [*self.data.site(location).xpos, 1, 0, 0, 0]
-        joint.qvel[:] = 0
+    def _show_stone(self, name, color=None):
+        self.model.body_gravcomp[self.model.body(name).id] = int(color is None)
+        self.model.geom(name + "_print").rgba[:] = CUBE_RGBA[color] if color else 0
 
-    def sync_board(self):
+    def _take_stone(self, cell, color, *, by_hand=False):
+        used = sum(self.game.board[c] == color for c in self.placed)
+        source = stock_name(color, used)
+        name = "at_" + cell
+        stock = self.data.joint(source + "_free")
+        active = self.data.joint(name + "_free")
+        # Keep cell body names stable for recording and scoring. Hand over the
+        # stock stone's actual pose and velocity, including any earlier disturbance.
+        parked_pose = active.qpos.copy()
+        active.qpos[:] = stock.qpos
+        active.qvel[:] = stock.qvel
+        stock.qpos[:] = parked_pose
+        stock.qvel[:] = 0
+        if by_hand:
+            active.qpos[:] = [*self.data.site(cell).xpos, 1, 0, 0, 0]
+            active.qvel[:] = 0
+        self._show_stone(source)
+        self._show_stone(name, color)
+        return source
+
+    def sync_board(self, robot_color="white"):
         """Introduce newly entered moves, leaving all existing cubes in place."""
         if self.model is None:
-            self.model, self.data = load_scene(reserve_cubes=True)
+            self.model, self.data = load_scene(reserve_cubes=True, stone_color=robot_color)
         for cell, color in self.game.board.items():
             if cell not in self.placed:
-                self._activate(cell, cell, color)
+                self._take_stone(cell, color, by_hand=True)
                 self.placed.add(cell)
         mujoco.mj_forward(self.model, self.data)
 
@@ -77,21 +93,20 @@ class Match:
         game = self.game
         target = game.validate(target)
         color = game.turn
-        self.sync_board()
+        self.sync_board(robot_color=color)
         model, data = self.model, self.data
         state_type = mujoco.mjtState.mjSTATE_INTEGRATION
         if self.checkpoint is not None:
             # Preserve the failed scene for inspection until the next attempt.
-            previous, state = self.checkpoint
-            name = "at_" + previous
-            model.body_gravcomp[model.body(name).id] = 1
-            model.geom(name).rgba[:] = 0
+            previous, source, state = self.checkpoint
+            self._show_stone("at_" + previous)
+            self._show_stone(source, color)
             mujoco.mj_setState(model, data, state, state_type)
             mujoco.mj_forward(model, data)
         state = np.empty(mujoco.mj_stateSize(model, state_type))
         mujoco.mj_getState(model, data, state, state_type)
-        self.checkpoint = target, state
-        self._activate(target, "cube_supply", color)
+        source = self._take_stone(target, color)
+        self.checkpoint = target, source, state
         mujoco.mj_forward(model, data)
         stone = "at_" + target
         if self.arm_policy is None:

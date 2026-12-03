@@ -1,11 +1,13 @@
 """Check the default workcell without opening a window or connecting hardware."""
 
 import unittest
+from itertools import product
 
 import mujoco
 import numpy as np
 
 from .game import CELLS
+from .placement import Placer
 from .scene import CAMERAS, board_cells, load_scene
 
 
@@ -30,6 +32,54 @@ class SceneChecks(unittest.TestCase):
         mujoco.mj_forward(self.model, d)
         for name in ("camera1", "camera3"):
             np.testing.assert_allclose(d.cam(name).xpos, poses[self.model.cam(name).id])
+
+    def test_table_dimensions_and_supported_fixtures(self):
+        m, d = self.model, self.data
+        top = m.geom("table").size
+        center = d.geom("table").xpos
+        np.testing.assert_allclose(2 * top, [.600, .400, .020])
+        surface = center[2] + top[2]
+        ground = d.geom("floor").xpos[2] + m.geom("floor").size[2]
+        self.assertAlmostEqual(surface, 0.)
+        self.assertAlmostEqual(surface - ground, .250)
+        for i, j in product(range(2), repeat=2):
+            leg = f"table_leg_{i}_{j}"
+            z, half = d.geom(leg).xpos[2], m.geom(leg).size[2]
+            np.testing.assert_allclose([z-half, z+half], [ground, center[2]-top[2]])
+        for body, half_xy in [("gomoku_board", [.075, .075]), ("supply_tray", [.043, .035]),
+                              ("camera1_stand", [.055, .048]), ("camera3_stand", [.055, .048])]:
+            pose = d.body(body)
+            with self.subTest(body=body):
+                self.assertAlmostEqual(pose.xpos[2], surface)
+                reach = np.abs(pose.xmat.reshape(3, 3)[:2, :2]) @ half_xy
+                clearance = top[:2] - abs(pose.xpos[:2] - center[:2]) - reach
+                self.assertTrue(np.all(clearance >= .005), clearance)
+
+    def test_both_cameras_frame_the_board_and_loaded_tray(self):
+        m, d = self.model, self.data
+        stones = [m.body(i).name for i in range(m.nbody)
+                  if m.body(i).name == "stone" or m.body(i).name.startswith("stock_")]
+        self.assertEqual(len(stones), 10)
+        points = list(product([-.075, .075], [-.075, .075], [0, .010]))
+        tray = d.body("supply_tray")
+        for corner in product([-.043, .043], [-.035, .035], [0, .0062]):
+            points.append(tray.xpos + tray.xmat.reshape(3, 3) @ corner)
+        for stone in stones:
+            pose = d.geom(stone)
+            for corner in product([-.006, .006], repeat=3):
+                points.append(pose.xpos + pose.xmat.reshape(3, 3) @ corner)
+        for cell in board_cells(m):
+            points.append([*d.site(cell).xpos[:2], .075])
+        for name in CAMERAS:
+            cam = d.cam(name)
+            local = (points - cam.xpos) @ cam.xmat.reshape(3, 3)
+            half_height = -local[:, 2] * np.tan(np.deg2rad(m.cam(name).fovy.item()/2))
+            with self.subTest(camera=name):
+                self.assertEqual(m.body(name + "_stand").geomnum.item(), 1)
+                self.assertEqual(m.body(name + "_mount").parentid, m.body(name + "_stand").id)
+                # Leave room for pose differences at capture resolution (640 x 480).
+                self.assertTrue(np.all(abs(local[:, 0]) < (310 / 240) * half_height))
+                self.assertTrue(np.all(abs(local[:, 1]) < (230 / 240) * half_height))
 
     def test_printed_arm_parts_are_white_and_motors_remain_dark(self):
         plastic, motors = [], []
@@ -60,20 +110,20 @@ class SceneChecks(unittest.TestCase):
                 np.testing.assert_allclose(d.body("stone").xpos, target, atol=.0003)
 
     def test_fingertips_lift_the_stone_from_supply(self):
-        # Joint targets (rad) for this fixture. Only the initial approach pose
-        # is set directly. The actuators lower, close and lift under gravity.
-        high = [-.55888274, .05345073, .41205740, .61035899, 1.57079830]
-        low = [-.55888298, .17634598, .48642723, .41309392, 1.57079830]
         m, d = self.model, self.data
+        pick = d.body("stone").xpos.copy()
+        planner = Placer(m, d)
+        high = planner.pose(pick[:2], pick[2] + .038)
+        low = planner.pose(pick[:2], pick[2] + .008)
         indices = [m.actuator("follower_" + name).id for name in
                    ("shoulder_pan", "shoulder_lift", "elbow_flex",
                     "wrist_flex", "wrist_roll", "gripper")]
-        approach = [*high, .35]
+        approach = [*high, .26]
         for i, angle in zip(indices, approach):
             joint_id = m.actuator_trnid[i, 0]
             d.qpos[m.jnt_qposadr[joint_id]] = angle
         d.ctrl[indices] = approach
-        for goal, steps in [(approach, 250), ([*low, .35], 500),
+        for goal, steps in [(approach, 250), ([*low, .26], 500),
                             ([*low, -.08], 350), ([*high, -.08], 500)]:
             start = d.ctrl[indices].copy()
             for step in range(steps):

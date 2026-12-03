@@ -1,9 +1,19 @@
 {
-  "board": {"width_mm": 67.5, "thickness_mm": 4, "count": 3, "pitch_mm": 22.5, "pocket_diameter_mm": 18, "pocket_depth_mm": 2},
-  "stone": {"supply_xy_mm": [1, 125], "edge_mm": 12, "mass_g": 1.5},
+  "workcell": "printed_150_desk_600x400x250",
+  "board": {"width_mm": 150, "thickness_mm": 10, "count": 3, "pitch_mm": 50, "pocket_diameter_mm": 27, "pocket_floor_diameter_mm": 23, "pocket_depth_mm": 7, "mesh": "board_150.stl"},
+  "stone": {"edge_mm": 12, "mass_g": 1.5, "mesh": "stone_12.stl"},
+  "tray": {"mesh": "stone_supply_tray_5x12mm.stl", "collision": "tray_collision_mm.npz",
+           "center_mm": [1, 135, 0], "yaw_deg": 35, "pad_height_mm": 4.8,
+           "slots_xy_mm": [[0, 0], [-28, 20], [-28, -20], [28, 20], [28, -20]]},
+  "hand_stock_xy_mm": [[-105, -129], [-105, -103], [-105, -77], [-105, -51], [-105, -25]],
+  "table": {"x_limits_mm": [-248, 352], "y_limits_mm": [-186, 214], "height_mm": 250,
+            "thickness_mm": 20, "rgba": [0.55, 0.56, 0.56, 1]},
   "follower": {"base_mm": [-245, -35, -30.08], "yaw_deg": 90, "home_deg": [0, -75, 89, -11, 0, 0], "plastic_rgba": [0.92, 0.92, 0.90, 1]},
-  "boom": {"camera": "camera1", "lens_mm": [9, 206, 322], "target_mm": [37, 67, 4], "image_right": [-0.997, -0.038, -0.070], "fovy_deg": 41.8,
-           "base_mm": [-249, 205, 0], "elbow_mm": [-250, 285, 147]},
-  "post": {"camera": "camera3", "lens_mm": [148, -8, 327], "target_mm": [-12, -11, 4], "image_right": [0.004, 1, -0.011], "fovy_deg": 40.7,
-           "base_mm": [168, -30, 0]}
+  "stand_mesh": "c920e_adhesive_stand_228mm.stl",
+  "cameras": [
+    {"camera": "camera1", "device": "C920e", "base_mm": [270, -112, 0], "yaw_deg": 156,
+     "lens_local_mm": [54.2, 0, 243], "tilt_down_deg": 40, "fovy_deg": 43.3},
+    {"camera": "camera3", "device": "INNO2", "base_mm": [277, 138, 0], "yaw_deg": -162,
+     "lens_local_mm": [43, 0, 237], "tilt_down_deg": 38, "fovy_deg": 40.7}
+  ]
 }

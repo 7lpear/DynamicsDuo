@@ -1,5 +1,6 @@
 """Physical placement checks shared by controllers and action-only replay."""
 
+import mujoco
 import numpy as np
 
 from .scene import board_cells
@@ -47,10 +48,20 @@ class PlacementJudge:
         distances = np.linalg.norm(self.centers[:, :2] - center[:2], axis=1)
         index = int(np.argmin(distances))
         # The entire projected cube must fit between the midpoints to adjacent cells.
-        half_extent = np.abs(self.data.geom(stone).xmat.reshape(3, 3)) @ self.model.geom(stone).size
-        within_cell = bool(np.all(np.abs(center[:2] - self.centers[index, :2]) +
-                                  half_extent[:2] <= self.half_cell))
-        rest_z = self.centers[index, 2] + self.model.geom(stone).size[2]
+        geom = self.model.geom(stone)
+        rotation = self.data.geom(stone).xmat.reshape(3, 3)
+        if geom.type.item() == mujoco.mjtGeom.mjGEOM_MESH:
+            mesh = geom.dataid.item()
+            start = self.model.mesh_vertadr[mesh]
+            vertices = self.model.mesh_vert[start:start + self.model.mesh_vertnum[mesh]]
+            projected = vertices @ rotation[:2].T + (center[:2] - self.centers[index, :2])
+            within_cell = bool(np.all(np.abs(projected) <= self.half_cell))
+        else:
+            half_extent = np.abs(rotation) @ geom.size
+            within_cell = bool(np.all(np.abs(center[:2] - self.centers[index, :2]) +
+                                      half_extent[:2] <= self.half_cell))
+        # The free body origin is on the stone's bottom face in both scene formats.
+        rest_z = self.centers[index, 2] + geom.pos[2]
         velocity = self.data.joint(stone + "_free").qvel
         return {"nearest": self.cells[index], "nearest_error_mm": float(1000 * distances[index]),
                 "height_error_mm": float(1000 * (center[2] - rest_z)),

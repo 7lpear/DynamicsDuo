@@ -81,17 +81,20 @@ class Placer:
         d = self.data
         goal = d.site(target).xpos.copy()
         xy = d.body(stone).xpos[:2].copy()
-        high = self.pose(xy, .034)
-        low = self.pose(xy, .006)
-        yield from self.move(high, OPEN, 500)
-        yield from self.move(low, OPEN, 500)
+        support_z = d.body(stone).xpos[2]
+        on_tray = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, "supply_tray") >= 0
+        high = self.pose(xy, support_z + (.038 if on_tray else .034))
+        low = self.pose(xy, support_z + (.008 if on_tray else .006))
+        pickup_open = .26 if on_tray else OPEN
+        yield from self.move(high, pickup_open, 500)
+        yield from self.move(low, pickup_open, 500)
         yield from self.move(low, CLOSED, 350)
         yield from self.move(high, CLOSED, 500)
         lifted = self.judge.is_lifted(stone)
         if lifted:
             # Finish the lateral transfer above the board, then lower enough to
             # drop the cube vertically while keeping the jaw above its neighbors.
-            for z in (.050, .050, .035, .029):
+            for z in (.050, .050, .035, .024 if on_tray else .029):
                 for _ in range(5):
                     delta = goal[:2] - d.geom(stone).xpos[:2]
                     xy += delta * min(.8, .035 / max(.001, np.linalg.norm(delta)))

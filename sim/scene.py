@@ -13,6 +13,8 @@ from .arms import add_follower, numbers
 
 
 DEFAULT_LAYOUT = Path(__file__).with_name("layout.json")
+DEFAULT_WORKCELL = json.loads(DEFAULT_LAYOUT.read_text(encoding="utf-8"))["workcell"]
+WORKCELL_ASSETS = Path(__file__).parent / "assets" / "workcell"
 CAMERAS = ("camera1", "camera3")
 BOARD_SITE_GROUP = 4
 
@@ -27,43 +29,53 @@ def metres(values):
     return np.asarray(values, dtype=float) / 1000
 
 
+def print_mesh(assets, name, filename, scale=.001):
+    ET.SubElement(assets, "mesh", name=name, file=str(WORKCELL_ASSETS / filename),
+                  scale=numbers([scale] * 3))
+
+
 def add_board(world, assets, board):
     width, thickness, pitch, diameter, depth = metres([
         board[k] for k in ("width_mm", "thickness_mm", "pitch_mm",
                            "pocket_diameter_mm", "pocket_depth_mm")])
     count = board["count"]
-    if not (0 < depth < thickness and 0 < diameter < pitch
+    bottom = board.get("pocket_floor_diameter_mm", board["pocket_diameter_mm"]) / 1000
+    if not (0 < depth < thickness and 0 < bottom <= diameter < pitch
             and (count - 1) * pitch + diameter < width):
         raise ValueError("Pockets must fit within the plate, below its top and above its base.")
     centers = (np.arange(count) - (count - 1) / 2) * pitch
-    # Smooth printed appearance. Separate convex rims keep contact with the
-    # flat pocket floor stable even for a small, flat-bottomed stone.
-    coords = np.linspace(-width / 2, width / 2, 513)
-    delta = abs(coords[:, None] - centers).min(axis=1)
-    radius = np.hypot(delta, delta[:, None])
-    bevel = width / (len(coords) - 1)
-    elevation = np.clip((radius - diameter / 2 + bevel) / bevel, 0, 1)
-    image = io.BytesIO()
-    Image.fromarray(np.uint8(255 * elevation)).save(image, format="PNG")
-    ET.SubElement(assets, "hfield", name="pockets", file="pockets.png",
-                  size=numbers([width / 2, width / 2, depth, thickness - depth]))
-    # The native viewer reports the selected body and its local hit point.
-    # Give the visible board its own fixed frame, separate from the tabletop.
-    board_body = ET.SubElement(world, "body", name="gomoku_board")
-    ET.SubElement(board_body, "geom", type="hfield", hfield="pockets", name="board",
-                  pos=numbers([0, 0, thickness-depth]), rgba="0.90 0.89 0.85 1",
-                  contype="0", conaffinity="0")
+    files = {}
     floor = thickness - depth
+    board_body = ET.SubElement(world, "body", name="gomoku_board")
+    if board.get("mesh"):
+        print_mesh(assets, "printed_board", board["mesh"])
+        visual = dict(type="mesh", mesh="printed_board")
+    else:
+        coords = np.linspace(-width / 2, width / 2, 513)
+        delta = abs(coords[:, None] - centers).min(axis=1)
+        radius = np.hypot(delta, delta[:, None])
+        bevel = max((diameter - bottom) / 2, width / (len(coords) - 1))
+        elevation = np.clip((radius - diameter / 2 + bevel) / bevel, 0, 1)
+        image = io.BytesIO()
+        Image.fromarray(np.uint8(255 * elevation)).save(image, format="PNG")
+        files["pockets.png"] = image.getvalue()
+        ET.SubElement(assets, "hfield", name="pockets", file="pockets.png",
+                      size=numbers([width / 2, width / 2, depth, floor]))
+        visual = dict(type="hfield", hfield="pockets", pos=numbers([0, 0, floor]))
+    ET.SubElement(board_body, "geom", **visual, name="board", rgba="0.90 0.89 0.85 1",
+                  contype="0", conaffinity="0")
     hidden = dict(group="3", rgba="0 0 0 0")
     ET.SubElement(world, "geom", type="box", name="pocket_floor", **hidden,
                   pos=numbers([0, 0, floor/2]), size=numbers([width/2, width/2, floor/2]))
-    angle = np.arange(17) * np.pi / 8
+    segments = 32 if diameter != bottom else 16
+    angle = np.linspace(0, 2 * np.pi, segments + 1)
     directions = np.column_stack([np.cos(angle), np.sin(angle)])
-    inner = directions * diameter / 2
     outer = directions * (pitch / 2 / abs(directions).max(axis=1))[:, None]
-    for i in range(16):
-        quad = [inner[i], outer[i], outer[i+1], inner[i+1]]
-        vertices = [[*point, z] for z in (0, depth) for point in quad]
+    for i in range(segments):
+        vertices = []
+        for z, d in ((0, bottom), (depth, diameter)):
+            vertices.extend([*point, z] for point in (
+                directions[i] * d / 2, outer[i], outer[i+1], directions[i+1] * d / 2))
         ET.SubElement(assets, "mesh", name=f"rim_{i}", vertex=numbers(np.ravel(vertices)))
     gap = (width - count * pitch) / 2
     if gap < -1e-9:
@@ -75,16 +87,16 @@ def add_board(world, assets, board):
                 hidden["rgba"], group="3")
             box(world, [0, center, floor+depth/2], [count*pitch/2, gap/2, depth/2],
                 hidden["rgba"], group="3")
-    # A1 is the upper-left recess in the C920 image, as in gomoku_robot.
+    # Notation is fixed to the board even when a camera moves.
     for row, y in enumerate(centers, start=1):
         for col, x in enumerate(reversed(centers)):
-            for i in range(16):
+            for i in range(segments):
                 ET.SubElement(world, "geom", type="mesh", mesh=f"rim_{i}",
                               pos=numbers([x, y, floor]), **hidden)
             ET.SubElement(world, "site", name=f"{chr(65+col)}{row}",
                           pos=numbers([x, y, thickness-depth]), size=".001",
                           group=str(BOARD_SITE_GROUP))
-    return image.getvalue()
+    return files
 
 
 def box(parent, pos, halfsize, rgba, **kwargs):
@@ -114,25 +126,126 @@ def add_camera(parent, cfg, housing):
     box(mount, [0, 0, .016], housing, DARK)
     ET.SubElement(mount, "geom", type="cylinder", pos="0 0 .0065", size=".008 .006",
                   rgba="0.035 0.035 0.04 1")
+    return mount
 
 
-def add_rig(world, cfg):
+def screwless_frame(world, assets, cfg):
+    # Mesh origins are the assembly datums in mm. The head indexes independently
+    # of the desk clamp; the upper keeper turns with the head.
+    frame = ET.SubElement(world, "body", name="c920e_frame", pos=numbers(metres(cfg["base_mm"])),
+                          euler=numbers([0, 0, np.radians(cfg["base_yaw_deg"])]))
+    head = ET.SubElement(frame, "body", name="c920e_head", pos=".015 0 .264",
+                         euler=numbers([0, 0, np.radians(cfg["head_yaw_deg"])]))
+    for part in ("clamp", "wedge", "mast", "head", "key"):
+        print_mesh(assets, "frame_" + part, part + ".stl")
+    def piece(body, mesh, xyz, color):
+        ET.SubElement(body, "geom", type="mesh", mesh="frame_" + mesh,
+                      pos=numbers(metres(xyz)), rgba=color)
+    plastic, keys = ".22 .27 .29 1", ".68 .42 .22 1"
+    piece(frame, "clamp", [0, 0, 0], plastic)
+    piece(frame, "wedge", [0, 0, -45.99], keys)
+    for z in (40, 152):
+        piece(frame, "mast", [15, 0, z], plastic)
+        piece(frame, "key", [28, 0, z + 12.4], keys)
+    piece(head, "head", [0, 0, 0], plastic)
+    piece(head, "key", [13, 0, 12.4], keys)
+
+
+def add_adhesive_cameras(world, assets, cfg):
+    print_mesh(assets, "adhesive_stand", cfg["stand_mesh"])
+    for camera in cfg["cameras"]:
+        frame = ET.SubElement(world, "body", name=camera["camera"] + "_stand",
+                              pos=numbers(metres(camera["base_mm"])),
+                              euler=numbers([0, 0, np.deg2rad(camera["yaw_deg"])]))
+        ET.SubElement(frame, "geom", type="mesh", mesh="adhesive_stand", rgba=".22 .27 .29 1")
+        lens = np.array(camera["lens_local_mm"])
+        tilt = np.deg2rad(camera["tilt_down_deg"])
+        forward = np.array([np.cos(tilt), 0, -np.sin(tilt)])
+        large = camera["device"] == "C920e"
+        mount = add_camera(frame, dict(camera, lens_mm=lens, target_mm=lens + forward * 100,
+                                       image_right=[0, -1, 0]),
+                           [.047, .014, .013] if large else [.015, .015, .006])
+        # Approximate the camera attachments around the inclined 12 mm printed lip.
+        if large:
+            box(mount, [0, -.020, .013], [.019, .010, .009], DARK)
+            box(mount, [0, -.045, .004], [.018, .018, .003], DARK)
+            box(mount, [0, -.046, .022], [.018, .019, .003], DARK)
+        else:
+            box(mount, [0, -.017, .015], [.012, .008, .008], DARK)
+
+
+def add_rig(world, assets, cfg):
+    if "cameras" in cfg:
+        add_adhesive_cameras(world, assets, cfg)
+        return
     post, boom = cfg["post"], cfg["boom"]
     base, lens = metres(post["base_mm"]), metres(post["lens_mm"])
     height = lens[2] + .021
     box(world, base + [0, 0, .003], [.022, .030, .003], DARK)
     box(world, base + [0, 0, height/2], [.013, .013, height/2], DARK)
     strut(world, base + [0, 0, height], lens + [.003, 0, .014], .006)
-    base, elbow, lens = map(metres, [boom["base_mm"], boom["elbow_mm"], boom["lens_mm"]])
-    box(world, base + [0, 0, -.014], [.016, .014, .027], DARK)
-    for offset in (np.array([0, -.010, 0]), np.array([0, .010, 0])):
-        strut(world, base + offset, elbow + offset, .005)
-        strut(world, elbow + offset, lens + offset + [0, 0, .03], .005)
-    add_camera(world, boom, [.045, .015, .012])
+    if boom.get("mount") == "c920e_screwless":
+        screwless_frame(world, assets, boom)
+        camera = add_camera(world, boom, [.047, .014, .013])
+        # Approximate the two jaws of the factory monitor clip either side of the printed lip.
+        box(camera, [0, -.023, .016], [.020, .010, .011], DARK)
+        box(camera, [0, -.043, .010], [.020, .014, .003], DARK)
+        box(camera, [0, -.048, .029], [.018, .021, .003], DARK)
+    else:
+        base, elbow, lens = map(metres, [boom["base_mm"], boom["elbow_mm"], boom["lens_mm"]])
+        box(world, base + [0, 0, -.014], [.016, .014, .027], DARK)
+        for offset in (np.array([0, -.010, 0]), np.array([0, .010, 0])):
+            strut(world, base + offset, elbow + offset, .005)
+            strut(world, elbow + offset, lens + offset + [0, 0, .03], .005)
+        add_camera(world, boom, [.045, .015, .012])
     add_camera(world, post, [.015, .015, .002])
 
 
-def load_scene(layout=DEFAULT_LAYOUT, *, occupied=None, stone_color="black",
+def add_tray(world, assets, cfg):
+    center = metres(cfg["center_mm"])
+    yaw = np.deg2rad(cfg["yaw_deg"])
+    tray = ET.SubElement(world, "body", name="supply_tray", pos=numbers(center),
+                         euler=numbers([0, 0, yaw]), mocap="true")
+    print_mesh(assets, "printed_tray", cfg["mesh"])
+    ET.SubElement(tray, "geom", name="tray_surface", type="mesh", mesh="printed_tray",
+                  rgba=".27 .47 .42 1", contype="0", conaffinity="0")
+    # Original convex CAD pieces preserve the gaps between the pads and corner guides.
+    with np.load(WORKCELL_ASSETS / cfg["collision"]) as parts:
+        for key, vertices in parts.items():
+            mesh = "tray_" + key
+            ET.SubElement(assets, "mesh", name=mesh, vertex=numbers(metres(vertices).ravel()),
+                          inertia="convex")
+            ET.SubElement(tray, "geom", name=mesh, type="mesh", mesh=mesh,
+                          group="3", rgba="0 0 0 0")
+    rotation = np.array([[np.cos(yaw), -np.sin(yaw)], [np.sin(yaw), np.cos(yaw)]])
+    xy = center[:2] + metres(cfg["slots_xy_mm"]) @ rotation.T
+    return [(*point, center[2] + cfg["pad_height_mm"] / 1000) for point in xy], yaw
+
+
+def stock_name(color, index):
+    return f"stock_{color}_{index + 1}"
+
+
+def add_table(world, table):
+    x0, x1 = metres(table["x_limits_mm"])
+    y0, y1 = metres(table["y_limits_mm"])
+    thickness = table["thickness_mm"] / 1000
+    height = table.get("height_mm", 750) / 1000
+    if x0 >= x1 or y0 >= y1 or not 0 < thickness < height:
+        raise ValueError("Invalid tabletop footprint, thickness or height.")
+    box(world, [(x0+x1)/2, (y0+y1)/2, -thickness/2],
+        [(x1-x0)/2, (y1-y0)/2, thickness/2], numbers(table.get("rgba", [.86, .86, .84, 1])), name="table")
+    if "height_mm" in table:
+        # Only the outer desk dimensions were measured. Inset square legs
+        # leave the working edge clear for the arm's clamp.
+        for i, x in enumerate((x0 + .035, x1 - .035)):
+            for j, y in enumerate((y0 + .035, y1 - .035)):
+                box(world, [x, y, -(height+thickness)/2], [.014, .014, (height-thickness)/2],
+                    ".38 .39 .40 1", name=f"table_leg_{i}_{j}")
+    box(world, [0, 0, -height-.01], [2, 2, .01], ".47 .46 .44 1", name="floor")
+
+
+def load_scene(layout=DEFAULT_LAYOUT, *, occupied=None, stone_color="white",
                reserve_cubes=False):
     cfg = json.loads(layout.read_text(encoding="utf-8"))
     count = cfg["board"]["count"]
@@ -141,7 +254,7 @@ def load_scene(layout=DEFAULT_LAYOUT, *, occupied=None, stone_color="black",
     option = ET.SubElement(root, "option", timestep=".002", integrator="implicitfast",
                            cone="elliptic")
     ET.SubElement(option, "flag", multiccd="enable")
-    ET.SubElement(root, "statistic", center="-.04 -.08 .13", extent=".68")
+    ET.SubElement(root, "statistic", center=".005 .015 .025", extent=".58")
     visual = ET.SubElement(root, "visual")
     ET.SubElement(visual, "global", offwidth="960", offheight="720", azimuth="95",
                   elevation="-29")
@@ -156,51 +269,73 @@ def load_scene(layout=DEFAULT_LAYOUT, *, occupied=None, stone_color="black",
                   diffuse=".35 .35 .35", ambient=".04 .04 .04", castshadow="false")
     ET.SubElement(world, "light", pos=".5 .4 1", dir="-.25 -.15 -1", castshadow="false",
                   diffuse=".18 .18 .18")
-    box(world, [.6, 0, .55], [.013, 1.5, 1.3], ".81 .81 .79 1")
-    box(world, [0, 0, -.76], [2, 2, .01], ".47 .46 .44 1")
-    box(world, [.35, -.14, .012], [.08, .12, .012], DARK)
-    box(world, [.39, -.14, .09], [.012, .022, .075], DARK)
-    box(world, [.39, -.14, .32], [.012, .25, .15], DARK)
-    box(world, [.147, 0, -.014], [.395, .72, .014], ".86 .86 .84 1", name="table")
+    table = cfg.get("table", {"x_limits_mm": [-248, 542], "y_limits_mm": [-720, 720], "thickness_mm": 28})
+    add_table(world, table)
     actuator = ET.SubElement(root, "actuator")
     arm = cfg["follower"]
     bodies = add_follower(world, assets, actuator, arm["base_mm"], arm["yaw_deg"],
                           arm.get("plastic_rgba", (.92, .92, .90, 1)))
     y = arm["base_mm"][1] / 1000
-    box(world, [-.256, y, -.017], [.008, .017, .036], DARK)
-    box(world, [-.241, y, -.048], [.020, .017, .005], DARK)
+    edge = table["x_limits_mm"][0] / 1000
+    underside = -table["thickness_mm"] / 1000
+    top, bottom = .019, underside-.010
+    box(world, [edge-.008, y, (bottom+top)/2],
+        [.008, .017, (top-bottom)/2], DARK, name="arm_clamp_side")
+    box(world, [edge+.007, y, underside-.005], [.020, .017, .005], DARK, name="arm_clamp_jaw")
     if cfg.get("wrist"):
         lens = metres(cfg["wrist"]["lens_mm"])
         strut(bodies["gripper"], [-.012, -.019, -.020], lens + [0, 0, .015], .004)
         add_camera(bodies["gripper"], cfg["wrist"], [.015, .015, .002])
-    add_rig(world, cfg)
-    heightmap = add_board(world, assets, cfg["board"])
+    add_rig(world, assets, cfg)
+    files = add_board(world, assets, cfg["board"])
     half_edge = cfg["stone"].get("edge_mm", 12) / 2000
-    xy = metres(cfg["stone"]["supply_xy_mm"])
-    def cube(name, position, color, parked=False):
+    printed_stone = cfg["stone"].get("mesh")
+    if printed_stone:
+        print_mesh(assets, "printed_stone", cfg["stone"]["mesh"], scale=half_edge / 6)
+    def cube(name, position, color, parked=False, yaw=0.):
         body = ET.SubElement(world, "body", name=name, pos=numbers(position),
+                             euler=numbers([0, 0, yaw]),
                              gravcomp="1" if parked else "0")
         ET.SubElement(body, "freejoint", name=name + "_free")
         rgba = "0 0 0 0" if parked else numbers(CUBE_RGBA[color])
-        box(body, [0, 0, half_edge], [half_edge] * 3, rgba, name=name,
+        if printed_stone:
+            ET.SubElement(body, "geom", type="mesh", mesh="printed_stone", name=name + "_print",
+                          rgba=rgba, contype="0", conaffinity="0", mass="0")
+        ET.SubElement(body, "geom", type="box", size=numbers([half_edge] * 3),
+            pos=numbers([0, 0, half_edge]), name=name, rgba="0 0 0 0" if printed_stone else rgba,
+            group="3" if printed_stone else "0",
             mass=str(cfg["stone"]["mass_g"] / 1000), friction=".85 .003 .0001", condim="4",
             priority="1", solref=".006 1", solimp=".98 .995 .0002")
 
     sites = {s.get("name"): s.get("pos").split() for s in world.findall("site")}
+    if "tray" in cfg:
+        tray_slots, yaw = add_tray(world, assets, cfg["tray"])
+        hand_slots = [(*xy, 0.) for xy in metres(cfg["hand_stock_xy_mm"])]
+        hand_color = "black" if stone_color == "white" else "white"
+        history = {} if reserve_cubes else (occupied or {})
+        for color, slots, angle in ((stone_color, tray_slots, yaw), (hand_color, hand_slots, 0.)):
+            used = list(history.values()).count(color)
+            for index in range(used, len(slots)):
+                name = ("stone" if not reserve_cubes and color == stone_color and index == used
+                        else stock_name(color, index))
+                cube(name, slots[index], color, yaw=angle)
+    else:
+        supply = [*metres(cfg["stone"]["supply_xy_mm"]), .0001]
+        if reserve_cubes:
+            ET.SubElement(world, "site", name="cube_supply", pos=numbers(supply),
+                          size=".001", rgba="0 0 0 0")
+        else:
+            cube("stone", supply, stone_color)
     if reserve_cubes:
         # Each cell has a free cube. Unused ones wait below the table without
         # gravity or contact until a human or the robot introduces them.
-        ET.SubElement(world, "site", name="cube_supply", pos=numbers([*xy, .0001]),
-                      size=".001", rgba="0 0 0 0")
         for cell, xyz in sites.items():
             cube("at_" + cell, [*map(float, xyz[:2]), -.4], "black", parked=True)
     else:
-        cube("stone", [*xy, .0001], stone_color)
         for cell, color in (occupied or {}).items():
             cube("at_" + cell, np.asarray(sites[cell], dtype=float), color)
     ET.SubElement(ET.SubElement(root, "keyframe"), "key", name="workcell_home")
-    model = mujoco.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"),
-                                           {"pockets.png": heightmap})
+    model = mujoco.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"), files)
     data = mujoco.MjData(model)
     for joint, deg in zip(("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex",
                            "wrist_roll", "gripper"), arm["home_deg"], strict=True):
