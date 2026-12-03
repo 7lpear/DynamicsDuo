@@ -1,6 +1,7 @@
 ﻿"""Display the robot in MuJoCo and accept human moves from the board window."""
 
 import json
+from pathlib import Path
 from threading import Event
 import time
 
@@ -13,27 +14,61 @@ from .game import BOARD_SIZE, CELLS, COLUMNS
 
 
 class NativeGame:
-    def __init__(self, match, viewer, *, target=None, image=None):
+    def __init__(self, match, viewer, *, target=None, image=None, model_dir=Path("models")):
         self.match, self.viewer = match, viewer
         self.target, self.image = target, image
         self.frames = self.pending = self.result = None
         self.next_frame = 0
         self.overlay = None
+        self.model_dir = model_dir
+        self.started = target is not None
+        self.model_error = ""
+        self.model_revision = 0
         self.centers = np.array([match.data.site(cell).xpos.copy() for cell in CELLS])
         with viewer.lock():
             viewer.cam.lookat[:] = [-.04, .012, .055]
             viewer.cam.distance, viewer.cam.azimuth, viewer.cam.elevation = .56, -88, -48
-        if not match.game.outcome and (target is not None or match.game.turn == "white"):
+        if not match.game.outcome and target is not None:
             self.start_robot()
         self.update_overlay()
 
     @property
+    def model_state(self):
+        return (self.started, self.match.board_model, self.match.arm_model, self.model_error, self.model_revision)
+
+    def apply_models(self, board, arm):
+        self.model_revision += 1
+        if self.pending:
+            self.model_error = "로봇 착수가 끝나면 변경할 수 있습니다."
+            return
+        try:
+            self.match.set_models(board, arm)
+        except Exception as error:
+            # Third-party checkpoint loaders report several exception types.
+            self.model_error = str(error)
+            return
+        self.started, self.model_error = True, ""
+        if self.match.game.turn == "white" and not self.match.game.outcome and not self.can_retry:
+            self.start_robot()
+
+    @property
+    def can_retry(self):
+        return bool(self.result and not self.result["success"] and self.frames is None)
+
+    def retry(self):
+        if self.can_retry:
+            self.start_robot()
+
+    @property
     def status(self):
         game = self.match.game
+        if not self.started:
+            return "Select models in the board window", "시연 모델 선택"
         if self.pending:
             return f"Robot placing {self.pending}", f"로봇 착수 중 · {self.pending}"
         if self.result and not self.result["success"]:
-            return "Placement failed. Press Enter to retry.", "착수 실패 · 뷰어에서 Enter로 재시도"
+            detail = self.result.get("error") or self.result.get("status", "")
+            return "Placement failed. Press Enter to retry.", f"착수 실패 · {detail} · 다시 착수 가능"
         if game.outcome:
             return ({"black": ("Black wins", "흑 승리"), "white": ("White wins", "백 승리"),
                      "draw": ("Draw", "무승부")})[game.outcome]
@@ -72,7 +107,7 @@ class NativeGame:
 
     def play_cell(self, cell):
         game = self.match.game
-        if (self.target is not None or self.frames is not None or game.outcome or
+        if (not self.started or self.target is not None or self.frames is not None or game.outcome or
                 game.turn != "black" or cell in game.board):
             return
         with self.viewer.lock():
@@ -81,15 +116,15 @@ class NativeGame:
             self.start_robot()
 
     def start_robot(self):
-        self.pending = self.target or self.match.game.choose_move()
+        self.pending = self.target or self.match.choose_move()
         self.frames = self.match.robot_frames(self.pending, image=self.image)
         self.epoch = self.next_frame = None
         self.result = None
 
     def tick(self, retry=False):
         self.viewer.sync()
-        if retry and self.result and not self.result["success"]:
-            self.start_robot()
+        if retry:
+            self.retry()
         now = time.monotonic()
         if self.frames is not None and (self.next_frame is None or now >= self.next_frame):
             try:
@@ -107,7 +142,7 @@ class NativeGame:
         self.update_overlay()
 
 
-def run_window(match, *, target=None, image=None):
+def run_window(match, *, target=None, image=None, model_dir=Path("models")):
     match.sync_board()
     retry = Event()
 
@@ -117,7 +152,7 @@ def run_window(match, *, target=None, image=None):
 
     with mujoco.viewer.launch_passive(match.model, match.data, key_callback=key_pressed,
                                       show_right_ui=False) as viewer:
-        game = NativeGame(match, viewer, target=target, image=image)
+        game = NativeGame(match, viewer, target=target, image=image, model_dir=model_dir)
         panel = None
         try:
             if target is None:

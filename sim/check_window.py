@@ -2,11 +2,14 @@
 
 import time
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import mujoco.viewer
 
 from .board_panel import ProcessBoardPanel, create_board_panel
+from .board_policy import BUNDLED_BOARD
 from .game_window import NativeGame
 from .play import Match, main
 
@@ -23,13 +26,13 @@ class WindowChecks(unittest.TestCase):
 
     def click(self, panel, cell):
         if isinstance(panel, ProcessBoardPanel):
-            received = panel.received_moves
+            received = panel.received_clicks
             panel.connection.send(("click", cell))
             deadline = time.monotonic() + 10
-            while panel.received_moves == received and time.monotonic() < deadline:
+            while panel.received_clicks == received and time.monotonic() < deadline:
                 panel.update()
                 time.sleep(.01)
-            self.assertGreater(panel.received_moves, received)
+            self.assertGreater(panel.received_clicks, received)
             return
         x, y = panel.cell_center(cell)
         panel.board.event_generate("<Button-1>", x=x, y=y, when="now")
@@ -46,8 +49,26 @@ class WindowChecks(unittest.TestCase):
         panel.update()
         return panel
 
+    def pick_board(self, panel, path):
+        if isinstance(panel, ProcessBoardPanel):
+            revision = panel.game.model_revision
+            panel.connection.send(("pick_board", path))
+            deadline = time.monotonic() + 10
+            while panel.game.model_revision == revision and time.monotonic() < deadline:
+                panel.update()
+                time.sleep(.01)
+            self.assertGreater(panel.game.model_revision, revision)
+        else:
+            picker = panel.picker
+            picker.refresh_button.invoke()
+            picker.board_box.set(next(label for label, model in picker.boards.items() if model == path))
+            panel.update()
+            picker.apply_button.invoke()
+        panel.update()
+
     def test_only_panel_clicks_make_moves(self):
         game = self.open_game()
+        game.apply_models(BUNDLED_BOARD, None)
         panel = self.open_panel(game)
         # Native selection on a playable pocket must leave the human turn open.
         with game.viewer.lock():
@@ -55,7 +76,7 @@ class WindowChecks(unittest.TestCase):
             game.viewer.perturb.localpos[:] = game.match.data.site("B2").xpos
         game.tick()
         self.assertEqual(game.match.game.board, {})
-        for human, expected in [("B2", "B1"), ("A3", "C1")]:
+        for human, expected in [("B2", "A1"), ("A3", "C1")]:
             self.click(panel, human)
             self.assertEqual(game.match.game.board[human], "black")
             self.assertEqual(game.pending, expected)
@@ -74,6 +95,7 @@ class WindowChecks(unittest.TestCase):
 
     def test_panel_win_and_final_native_view(self):
         game = self.open_game("A1 A3 B1 B3".split())
+        game.apply_models(BUNDLED_BOARD, None)
         panel = self.open_panel(game)
         self.click(panel, "C1")
         panel.update()
@@ -81,6 +103,29 @@ class WindowChecks(unittest.TestCase):
         self.click(panel, "C2")
         self.assertNotIn("C2", game.match.game.board)
         self.assertTrue(game.viewer.is_running())
+
+    def test_picker_refresh_start_and_failed_switch(self):
+        game = self.open_game()
+        with TemporaryDirectory() as tmp:
+            game.model_dir = Path(tmp)
+            panel = self.open_panel(game)
+            self.click(panel, "A1")
+            self.assertFalse(game.match.game.board)
+            copied = Path(tmp).resolve() / "demo.ttt.json"
+            copied.write_bytes(BUNDLED_BOARD.read_bytes())
+            self.pick_board(panel, copied)
+            self.assertTrue(game.started)
+            self.assertEqual(game.match.board_model, copied)
+            broken = copied.with_name("broken.ttt.json")
+            broken.write_text("{}")
+            self.pick_board(panel, broken)
+            self.assertTrue(game.model_error)
+            self.assertEqual(game.match.board_model, copied)
+            self.click(panel, "A1")
+            self.assertFalse(game.match.game.board)
+            self.pick_board(panel, None)
+            self.click(panel, "B2")
+            self.assertEqual(game.pending, "B1")  # rule-based reply to the center
 
     def test_interactive_opens_both_windows_by_default(self):
         def inspect_and_close(game):

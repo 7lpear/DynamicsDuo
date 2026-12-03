@@ -5,8 +5,10 @@ import multiprocessing
 import sys
 import time
 from types import SimpleNamespace
+from tkinter import ttk
 
 from .game import BOARD_SIZE, CELLS, COLUMNS
+from .model_picker import ModelPicker
 
 
 class BoardPanel:
@@ -21,16 +23,19 @@ class BoardPanel:
         self.root.configure(bg="#fcfbf8", padx=12, pady=12)
         self.root.geometry("-18+50")
         self.root.protocol("WM_DELETE_WINDOW", self.close)
+        self.picker = ModelPicker(self.root, game, game.model_dir)
+        self.picker.pack(fill="x")
         self.board = tk.Canvas(self.root, width=self.EDGE + 2, height=self.EDGE + 2, bg="#fcfbf8",
                                highlightthickness=0)
         self.board.pack()
         self.board.bind("<Button-1>", self.click)
+        self.retry_button = ttk.Button(self.root, text="다시 착수", command=self.game.retry)
         self.displayed = None
 
     def click(self, event):
         col = (event.x - self.MARGIN) // self.TILE
         row = (event.y - self.MARGIN) // self.TILE
-        if 0 <= col < BOARD_SIZE and 0 <= row < BOARD_SIZE:
+        if self.picker.sync() and 0 <= col < BOARD_SIZE and 0 <= row < BOARD_SIZE:
             self.game.play_cell(CELLS[BOARD_SIZE * row + col])
 
     @classmethod
@@ -43,6 +48,12 @@ class BoardPanel:
         if self.root is None:
             return
         state = self.game.match.game
+        enabled = self.picker.sync()
+        if self.game.can_retry:
+            self.retry_button.pack()
+            self.retry_button.configure(state="normal" if enabled else "disabled")
+        else:
+            self.retry_button.pack_forget()
         signature = (len(state.board), self.game.status)
         if signature != self.displayed:
             self.displayed = signature
@@ -85,12 +96,12 @@ class ProcessBoardPanel:
         self.game = game
         context = multiprocessing.get_context("spawn")
         self.connection, child = context.Pipe()
-        self.process = context.Process(target=_run_panel, args=(child,), daemon=True)
+        self.process = context.Process(target=_run_panel, args=(child, game.model_dir, game.model_state), daemon=True)
         self.process.start()
         child.close()
         self.root = True
         self.ready = False
-        self.received_moves = 0
+        self.received_clicks = 0
         self.displayed = None
 
     def update(self):
@@ -108,9 +119,15 @@ class ProcessBoardPanel:
                 if kind == "ready":
                     self.ready = True
                 elif kind == "move":
-                    self.received_moves += 1
                     self.game.play_cell(value)
-            state = (dict(self.game.match.game.board), self.game.status, self.game.pending)
+                elif kind == "clicked":
+                    self.received_clicks += 1
+                elif kind == "models":
+                    self.game.apply_models(*value)
+                elif kind == "retry":
+                    self.game.retry()
+            state = (dict(self.game.match.game.board), self.game.status, self.game.pending,
+                     self.game.model_state, self.game.can_retry)
             if state != self.displayed:
                 self.connection.send(("state", state))
                 self.displayed = state
@@ -135,9 +152,12 @@ class ProcessBoardPanel:
             self.connection.close()
 
 
-def _run_panel(connection):
+def _run_panel(connection, model_dir, model_state):
     state = SimpleNamespace(board={})
     game = SimpleNamespace(match=SimpleNamespace(game=state), status=("", ""), pending=None,
+                           model_dir=model_dir, model_state=model_state, can_retry=False,
+                           apply_models=lambda *pair: connection.send(("models", pair)),
+                           retry=lambda: connection.send(("retry", None)),
                            play_cell=lambda cell: connection.send(("move", cell)))
     panel = None
     try:
@@ -151,11 +171,19 @@ def _run_panel(connection):
                     panel.close()
                     return
                 if kind == "state":
-                    state.board, game.status, game.pending = value
+                    state.board, game.status, game.pending, game.model_state, game.can_retry = value
                 elif kind == "click":
                     # Exercise the same Tk binding in cross-process GUI checks.
                     x, y = panel.cell_center(value)
                     panel.board.event_generate("<Button-1>", x=x, y=y, when="now")
+                    connection.send(("clicked", None))
+                elif kind == "pick_board":
+                    # Drive the real widgets in the separate Tk process for UI checks.
+                    picker = panel.picker
+                    picker.refresh_button.invoke()
+                    picker.board_box.set(next(label for label, path in picker.boards.items() if path == value))
+                    picker.sync()
+                    picker.apply_button.invoke()
             panel.update()
             time.sleep(.01)
     except (EOFError, BrokenPipeError, ConnectionResetError):

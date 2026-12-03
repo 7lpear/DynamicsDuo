@@ -43,7 +43,7 @@ class RecoveryTeacher(SampledTeacher):
         return (yield from super().motion_frames(target, stone))
 
 
-def run_actions(model, data, target, occupied, actions, on_sample=None, after_tick=None, criterion="precise"):
+def action_frames(model, data, target, occupied, actions, on_sample=None, criterion="precise", stone="stone"):
     """Observe before acting, interpolate, then measure the resulting physics."""
     motors = [model.actuator("follower_" + name).id for name in CHANNELS]
     qaddr = [model.joint("follower_" + name).qposadr[0] for name in CHANNELS]
@@ -62,7 +62,21 @@ def run_actions(model, data, target, occupied, actions, on_sample=None, after_ti
             mujoco.mj_step(model, data)
         previous_step = end_step
         mujoco.mj_forward(model, data)
-        lifted = lifted or judge.is_lifted("stone")
+        lifted = lifted or judge.is_lifted(stone)
+        yield data.time
+    return judge.result(target, occupied, stone, lifted)
+
+
+def finish_frames(frames, after_tick=None):
+    while True:
+        try:
+            timestamp = next(frames)
+        except StopIteration as done:
+            return done.value
         if after_tick is not None:
-            after_tick(data.time)
-    return judge.result(target, occupied, "stone", lifted)
+            after_tick(timestamp)
+
+
+def run_actions(model, data, target, occupied, actions, on_sample=None, after_tick=None, criterion="precise"):
+    frames = action_frames(model, data, target, occupied, actions, on_sample, criterion)
+    return finish_frames(frames, after_tick)

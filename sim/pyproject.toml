@@ -26,6 +26,7 @@ sim = [
     "ACT_BASELINE.md",
     "README.md",
     "layout.json",
+    "assets/selfplay.ttt.json",
     "assets/so101/urdf/*.urdf",
     "assets/so101/meshes/*.stl",
     "assets/so101/LICENSE",

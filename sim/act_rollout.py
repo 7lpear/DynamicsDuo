@@ -16,10 +16,13 @@ from lerobot.policies.factory import make_pre_post_processors
 
 from .act_data import STATE, VIEWS
 from .collect_act import DEFAULT_ROOT
-from .control import CHANNELS, run_actions
+from .control import CHANNELS, action_frames, finish_frames
 from .demos import HEIGHT, WIDTH, goal_xy, new_run, restore, write_json
 from .scene import board_cells
 from .scoring import PlacementJudge
+
+# Length of the 30 Hz pick, transfer, release and retreat training demonstration.
+DEMO_FRAMES = 331
 
 
 def validate_device(device):
@@ -79,6 +82,12 @@ class PlacementPolicy:
         expected = {"observation.images." + camera for camera in VIEWS}
         if set(config.image_features) != expected:
             raise ValueError(f"Checkpoint cameras differ from {VIEWS}. Train a model on the fixed-camera dataset.")
+        if not 1 <= config.n_action_steps <= config.chunk_size:
+            raise ValueError("ACT n_action_steps must be between 1 and chunk_size")
+        if (config.robot_state_feature is None or list(config.robot_state_feature.shape) != [len(CHANNELS) + 2]
+                or config.action_feature is None or list(config.action_feature.shape) != [len(CHANNELS)]
+                or any(list(feature.shape) != [3, HEIGHT, WIDTH] for feature in config.image_features.values())):
+            raise ValueError("Expected two 640×480 images, eight state values and six joint targets")
         config.device = device
         # The checkpoint already contains the trained vision encoder.
         config.pretrained_backbone_weights = None
@@ -104,7 +113,7 @@ class PlacementPolicy:
             raise ValueError("Invalid ACT joint targets")
         return actions
 
-    def rollout(self, model, data, renderer, target, occupied, frames, *, prefix=None, after_tick=None):
+    def _frames(self, model, data, renderer, target, occupied, frames, stone, prefix=None):
         self.policy.reset()
         handoff = {}
 
@@ -116,17 +125,25 @@ class PlacementPolicy:
                 yield from prefix
                 remaining -= len(prefix)
                 handoff.update(teacher_frames=len(prefix),
-                               lifted_at_handoff=bool(PlacementJudge(model, data).is_lifted("stone")))
+                               lifted_at_handoff=bool(PlacementJudge(model, data).is_lifted(stone)))
             while remaining:
                 chunk = self.commands(model, data, renderer, target)[:remaining]
                 yield from chunk
                 remaining -= len(chunk)
 
-        result = run_actions(model, data, target, occupied, actions(), after_tick=after_tick,
-                             criterion="target_cell")
+        result = yield from action_frames(model, data, target, occupied, actions(),
+                                          criterion="target_cell", stone=stone)
         if handoff:
             result["handoff"] = handoff
         return result
+
+    def rollout(self, model, data, renderer, target, occupied, frames, *, prefix=None, after_tick=None):
+        stream = self._frames(model, data, renderer, target, occupied, frames, "stone", prefix)
+        return finish_frames(stream, after_tick)
+
+    def placement_frames(self, model, data, target, occupied, stone):
+        with mujoco.Renderer(model, HEIGHT, WIDTH) as renderer:
+            return (yield from self._frames(model, data, renderer, target, occupied, DEMO_FRAMES, stone))
 
 
 def evaluate(root, checkpoint, split, targets, device, output, teacher_prefix=0, dataset=None, watch=False):

@@ -1,10 +1,11 @@
 """Regression checks for the game-to-physics handoff. Run in gomoku-vla."""
 
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import mujoco
 
+from .board_policy import BUNDLED_BOARD, BoardPolicy, evaluate
 from .game import CELLS, Game
 from .placement import Placer
 from .play import Match
@@ -12,6 +13,15 @@ from .scene import load_scene
 
 
 class GameChecks(unittest.TestCase):
+    def test_bundled_policy_cannot_lose_from_either_side(self):
+        policy = BoardPolicy.load(BUNDLED_BOARD)
+        for color in ("black", "white"):
+            with self.subTest(color=color):
+                result = evaluate(policy, color)
+                self.assertGreater(result["wins"], 0)
+                self.assertGreater(result["draws"], 0)
+                self.assertEqual(result["losses"], 0)
+
     def test_choose_win_before_block(self):
         game = Game("A1 A2 B1 B2".split())
         self.assertEqual(game.choose_move(), "C1")
@@ -48,6 +58,19 @@ class GameChecks(unittest.TestCase):
             self.assertFalse(match.robot_move()["success"])
         self.assertEqual(match.game.board, {"B2": "black"})
         self.assertEqual(match.game.turn, "white")
+        self.assertTrue(match.robot_move()["success"])
+
+    def test_act_inference_error_preserves_turn_for_ik_retry(self):
+        match = Match(["A1"])
+        match.arm_policy = Mock()
+        match.arm_policy.placement_frames.side_effect = KeyError("observation.state")
+        result = match.robot_move()
+        match.arm_policy.placement_frames.assert_called_once_with(
+            match.model, match.data, "B2", match.game.board, "at_B2")
+        self.assertEqual(result["status"], "inference_error")
+        self.assertEqual(match.game.board, {"A1": "black"})
+        self.assertEqual(match.game.turn, "white")
+        match.arm_policy = None
         self.assertTrue(match.robot_move()["success"])
 
     def test_consecutive_turns_share_the_workcell(self):
