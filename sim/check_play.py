@@ -113,7 +113,7 @@ class GameChecks(unittest.TestCase):
 
 
 class PlacementChecks(unittest.TestCase):
-    def test_pick_from_each_tray_pad_preserves_neighboring_stock(self):
+    def test_pick_from_each_tray_position_preserves_neighboring_stock(self):
         for used in range(5):
             occupied = dict.fromkeys(CELLS[:used], "white")
             model, data = load_scene(occupied=occupied)

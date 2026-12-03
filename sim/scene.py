@@ -209,7 +209,7 @@ def add_tray(world, assets, cfg):
     print_mesh(assets, "printed_tray", cfg["mesh"])
     ET.SubElement(tray, "geom", name="tray_surface", type="mesh", mesh="printed_tray",
                   rgba=".27 .47 .42 1", contype="0", conaffinity="0")
-    # Original convex CAD pieces preserve the gaps between the pads and corner guides.
+    # Separate convex pieces keep the low walls from filling the open interior.
     with np.load(WORKCELL_ASSETS / cfg["collision"]) as parts:
         for key, vertices in parts.items():
             mesh = "tray_" + key
@@ -219,7 +219,8 @@ def add_tray(world, assets, cfg):
                           group="3", rgba="0 0 0 0")
     rotation = np.array([[np.cos(yaw), -np.sin(yaw)], [np.sin(yaw), np.cos(yaw)]])
     xy = center[:2] + metres(cfg["slots_xy_mm"]) @ rotation.T
-    return [(*point, center[2] + cfg["pad_height_mm"] / 1000) for point in xy], yaw
+    support = cfg["floor_height_mm"] if "floor_height_mm" in cfg else cfg["pad_height_mm"]
+    return [(*point, center[2] + support / 1000) for point in xy], yaw
 
 
 def stock_name(color, index):
@@ -310,6 +311,9 @@ def load_scene(layout=DEFAULT_LAYOUT, *, occupied=None, stone_color="white",
     sites = {s.get("name"): s.get("pos").split() for s in world.findall("site")}
     if "tray" in cfg:
         tray_slots, yaw = add_tray(world, assets, cfg["tray"])
+        if "pickup_tip_height_mm" in cfg["tray"]:
+            ET.SubElement(ET.SubElement(root, "custom"), "numeric", name="tray_pick_tip_height",
+                          data=str(cfg["tray"]["pickup_tip_height_mm"] / 1000))
         hand_slots = [(*xy, 0.) for xy in metres(cfg["hand_stock_xy_mm"])]
         hand_color = "black" if stone_color == "white" else "white"
         history = {} if reserve_cubes else (occupied or {})

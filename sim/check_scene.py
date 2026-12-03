@@ -46,7 +46,7 @@ class SceneChecks(unittest.TestCase):
             leg = f"table_leg_{i}_{j}"
             z, half = d.geom(leg).xpos[2], m.geom(leg).size[2]
             np.testing.assert_allclose([z-half, z+half], [ground, center[2]-top[2]])
-        for body, half_xy in [("gomoku_board", [.075, .075]), ("supply_tray", [.043, .035]),
+        for body, half_xy in [("gomoku_board", [.075, .075]), ("supply_tray", [.050, .040]),
                               ("camera1_stand", [.055, .048]), ("camera3_stand", [.055, .048])]:
             pose = d.body(body)
             with self.subTest(body=body):
@@ -62,7 +62,7 @@ class SceneChecks(unittest.TestCase):
         self.assertEqual(len(stones), 10)
         points = list(product([-.075, .075], [-.075, .075], [0, .010]))
         tray = d.body("supply_tray")
-        for corner in product([-.043, .043], [-.035, .035], [0, .0062]):
+        for corner in product([-.050, .050], [-.040, .040], [0, .0054]):
             points.append(tray.xpos + tray.xmat.reshape(3, 3) @ corner)
         for stone in stones:
             pose = d.geom(stone)
@@ -114,7 +114,7 @@ class SceneChecks(unittest.TestCase):
         pick = d.body("stone").xpos.copy()
         planner = Placer(m, d)
         high = planner.pose(pick[:2], pick[2] + .038)
-        low = planner.pose(pick[:2], pick[2] + .008)
+        low = planner.pose(pick[:2], pick[2] + planner.pick_tip_height)
         indices = [m.actuator("follower_" + name).id for name in
                    ("shoulder_pan", "shoulder_lift", "elbow_flex",
                     "wrist_flex", "wrist_roll", "gripper")]

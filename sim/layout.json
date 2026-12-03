@@ -1,9 +1,9 @@
 {
-  "workcell": "printed_150_desk_600x400x250",
+  "workcell": "printed_150_desk_600x400x250_flat_tray",
   "board": {"width_mm": 150, "thickness_mm": 10, "count": 3, "pitch_mm": 50, "pocket_diameter_mm": 27, "pocket_floor_diameter_mm": 23, "pocket_depth_mm": 7, "mesh": "board_150.stl"},
   "stone": {"edge_mm": 12, "mass_g": 1.5, "mesh": "stone_12.stl"},
-  "tray": {"mesh": "stone_supply_tray_5x12mm.stl", "collision": "tray_collision_mm.npz",
-           "center_mm": [1, 135, 0], "yaw_deg": 35, "pad_height_mm": 4.8,
+  "tray": {"mesh": "stone_tray_flat_100x80mm.stl", "collision": "flat_tray_collision_mm.npz",
+           "center_mm": [-6, 143, 0], "yaw_deg": 18, "floor_height_mm": 2.4, "pickup_tip_height_mm": 17,
            "slots_xy_mm": [[0, 0], [-28, 20], [-28, -20], [28, 20], [28, -20]]},
   "hand_stock_xy_mm": [[-105, -129], [-105, -103], [-105, -77], [-105, -51], [-105, -25]],
   "table": {"x_limits_mm": [-248, 352], "y_limits_mm": [-186, 214], "height_mm": 250,

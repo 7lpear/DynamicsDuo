@@ -30,6 +30,7 @@ sim = [
     "assets/selfplay.ttt.json",
     "assets/workcell/*.stl",
     "assets/workcell/tray_collision_mm.npz",
+    "assets/workcell/flat_tray_collision_mm.npz",
     "assets/so101/urdf/*.urdf",
     "assets/so101/meshes/*.stl",
     "assets/so101/LICENSE",
