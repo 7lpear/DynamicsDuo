@@ -5,6 +5,7 @@ from collections import Counter
 from contextlib import contextmanager
 import json
 from pathlib import Path
+from random import Random
 import time
 
 import mujoco
@@ -181,11 +182,58 @@ class PlacementPolicy:
         return result
 
 
+def shuffled_target_rounds(rows, seed):
+    """Shuffle scenes within each cell and visit every remaining cell once per round."""
+    rng = Random(seed)
+    by_target = {}
+    for row in rows:
+        by_target.setdefault(row["target"], []).append(row)
+    for scenes in by_target.values():
+        rng.shuffle(scenes)
+
+    ordered = []
+    previous = None
+    while by_target:
+        targets = list(by_target)
+        rng.shuffle(targets)
+        if len(targets) > 1 and targets[0] == previous:
+            swap = rng.randrange(1, len(targets))
+            targets[0], targets[swap] = targets[swap], targets[0]
+        for target in targets:
+            ordered.append(by_target[target].pop())
+            if not by_target[target]:
+                del by_target[target]
+        previous = targets[-1]
+    return ordered
+
+
+def read_target(cells, occupied, default):
+    available = [cell for cell in cells if cell not in occupied]
+    if not available:
+        raise ValueError("This scene has no unoccupied target cell")
+    default = default if default in available else available[0]
+    options = ", ".join(available)
+    while True:
+        try:
+            choice = input(f"Target [{options}] (Enter={default}, Q=finish): ").strip().upper()
+        except EOFError:
+            return None
+        if choice == "Q":
+            return None
+        if not choice:
+            return default
+        if choice in available:
+            return choice
+        print("Choose an unoccupied cell from the list.", flush=True)
+
+
 def evaluate(root, checkpoint, split, targets, device, output, teacher_prefix=0, dataset=None,
-             watch=False, grasp_guard="off"):
+             watch=False, grasp_guard="off", shuffle_seed=None, prompt_target=False):
     device = validate_device(device)
     if grasp_guard not in ("off", "observe", "stop", "retry"):
         raise ValueError(f"Unsupported grasp guard mode: {grasp_guard}")
+    if teacher_prefix and prompt_target:
+        raise ValueError("Use --prompt-target without --teacher-prefix")
     if teacher_prefix and grasp_guard != "off":
         raise ValueError("Use grasp guard without --teacher-prefix")
     if teacher_prefix < 0 or (teacher_prefix and split != "validation"):
@@ -197,23 +245,32 @@ def evaluate(root, checkpoint, split, targets, device, output, teacher_prefix=0,
     if (not rows or len({(r["scene"], r["target"]) for r in rows}) != len(rows)
             or (targets and set(targets) != {r["target"] for r in rows})):
         raise ValueError("Expected distinct held-out scenes covering the requested targets")
+    if shuffle_seed is not None:
+        rows = shuffled_target_rounds(rows, shuffle_seed)
     policy = PlacementPolicy(checkpoint, device)
     with new_run(output) as staging:
         results = []
         for row in rows:
             scene = root / row.get("source_stage", "full") / row["scene"]
-            if json.loads((scene / "scene.json").read_text())["cameras"] != list(VIEWS):
+            metadata = json.loads((scene / "scene.json").read_text())
+            if metadata["cameras"] != list(VIEWS):
                 raise ValueError(f"Evaluation scene uses a different camera setup: {scene}")
             model = mujoco.MjModel.from_binary_path(str(scene / "scene.mjb"))
             data = restore(model, np.load(scene / "initial_state.npy", allow_pickle=False))
-            occupied = json.loads((scene / "scene.json").read_text())["occupied"]
+            occupied = metadata["occupied"]
+            target = row["target"]
+            if prompt_target:
+                print(f"[{len(results) + 1}/{len(rows)}] scene: {row['scene']}", flush=True)
+                target = read_target(board_cells(model), occupied, target)
+                if target is None:
+                    break
             prefix = None
             if teacher_prefix:
                 with np.load(scene / row["target"] / "trajectory.npz", allow_pickle=False) as trajectory:
                     prefix = trajectory["action_rad"][:teacher_prefix]
-            print(f"[{len(results) + 1}/{len(rows)}] {split}: {row['target']} / {row['scene']}", flush=True)
+            print(f"[{len(results) + 1}/{len(rows)}] {split}: {target} / {row['scene']}", flush=True)
             with mujoco.Renderer(model, HEIGHT, WIDTH) as renderer, watch_scene(model, data, watch) as sync:
-                result = policy.rollout(model, data, renderer, row["target"], occupied, row["frames"],
+                result = policy.rollout(model, data, renderer, target, occupied, row["frames"],
                                         prefix=prefix, after_tick=sync, grasp_guard=grasp_guard)
             if grasp_guard != "off":
                 trace_name = f"grasp_guard_{len(results) + 1:03d}.json"
@@ -225,6 +282,8 @@ def evaluate(root, checkpoint, split, targets, device, output, teacher_prefix=0,
                     result["grasp_guard"]["first_attempt"]["trace_file"] = first_trace
             result.update(scene=row["scene"], kind=row["kind"],
                           seating=PlacementJudge(model, data).seating_details("stone"))
+            if prompt_target:
+                result["original_target"] = row["target"]
             results.append(result)
             print(f"{result['target']} {result['status']} ({result['error_mm']} mm)", flush=True)
             if grasp_guard != "off":
@@ -235,6 +294,11 @@ def evaluate(root, checkpoint, split, targets, device, output, teacher_prefix=0,
         report = {"checkpoint": str(checkpoint), "device": device, "split": split,
                   "success_criterion": "target_cell", "grasp_guard_mode": grasp_guard, "episodes": len(results),
                   "successes": sum(r["success"] for r in results), "outcomes": counts, "results": results}
+        if prompt_target:
+            report["manual_targets"] = True
+            report["scheduled_episodes"] = len(rows)
+        if shuffle_seed is not None:
+            report["shuffle_seed"] = shuffle_seed
         if grasp_guard != "off":
             report["mode"] = "act_observed" if grasp_guard == "observe" else "grasp_guarded"
         if teacher_prefix:
@@ -248,6 +312,10 @@ def main(argv=None):
     parser.add_argument("checkpoint", type=Path)
     parser.add_argument("--split", choices=("validation", "test"), default="validation")
     parser.add_argument("--targets", nargs="+", metavar="CELL")
+    parser.add_argument("--prompt-target", action="store_true",
+                        help="Choose an unoccupied target in the terminal before each scene")
+    parser.add_argument("--shuffle-seed", type=int, metavar="SEED",
+                        help="Shuffle evaluation in rounds covering each remaining target once")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
     parser.add_argument("--dataset", type=Path, help="Exported dataset directory (default: ROOT/lerobot)")
@@ -261,13 +329,16 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         validate_device(args.device)
+        if args.teacher_prefix and args.prompt_target:
+            raise ValueError("Use --prompt-target without --teacher-prefix")
         if args.teacher_prefix and args.grasp_guard != "off":
             raise ValueError("Use --grasp-guard without --teacher-prefix")
     except ValueError as error:
         parser.error(str(error))
     torch.set_num_threads(min(4, torch.get_num_threads()))
     evaluate(args.root, args.checkpoint, args.split, args.targets, args.device, args.out, args.teacher_prefix,
-             dataset=args.dataset, watch=args.watch, grasp_guard=args.grasp_guard)
+             dataset=args.dataset, watch=args.watch, grasp_guard=args.grasp_guard,
+             shuffle_seed=args.shuffle_seed, prompt_target=args.prompt_target)
 
 
 if __name__ == "__main__":
