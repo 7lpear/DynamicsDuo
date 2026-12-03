@@ -47,9 +47,16 @@ class DemoChecks(unittest.TestCase):
         specs = plan("full", 8101)
         self.assertEqual(specs, plan("full", 8101))
         self.assertEqual(len({x["seed"] for x in specs}), len(specs))
-        for split, count in (("train", 3), ("validation", 1), ("test", 1)):
+        self.assertEqual({s["split"] for s in specs}, {"train", "test"})
+        for split, count in (("train", 70), ("test", 10)):
             visits = Counter(t for x in specs if x["split"] == split for t in x["targets"])
             self.assertEqual(visits, Counter(dict.fromkeys(CELLS, count)))
+        basic = Counter(s["targets"][0] for s in specs if s["split"] == "train" and "recovery" not in s)
+        self.assertEqual(basic, Counter(dict.fromkeys(CELLS, 50)))
+        for mode in ("offset", "displaced"):
+            recovery = Counter(s["targets"][0] for s in specs if s.get("recovery") == mode)
+            self.assertEqual(recovery, Counter(dict.fromkeys(CELLS, 10)))
+        self.assertTrue(all(s["split"] == "train" for s in specs if "recovery" in s))
         for spec in specs:
             for target in spec["targets"]:
                 self.assertNotIn(target, spec["occupied"])

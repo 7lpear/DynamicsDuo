@@ -10,7 +10,7 @@ import shutil
 import av
 import numpy as np
 
-from .collect_act import DEFAULT_ROOT, RECOVERY_COUNTS, SINGLE_COUNTS
+from .collect_act import DEFAULT_ROOT, FULL_FOLDER, RECOVERY_COUNTS, SINGLE_COUNTS
 from .control import CHANNELS, FPS
 from .demos import CAMERAS, HEIGHT, WIDTH, goal_xy, new_run, recorded_cells, replay, write_json
 from .game import CELLS
@@ -156,15 +156,23 @@ def export(source, destination):
         profile = json.loads(profile_path.read_text())
         if profile["stage"] == "recovery":
             raise ValueError("Recovery is train-only. Use augment with the original single-target recordings.")
-        validate_rows(source, rows, profile["counts_per_target"], profile["targets"])
+        counts = profile["counts_per_target"]
+        validate_rows(source, rows, counts, profile["targets"])
+        if "recovery_per_target" in profile:
+            recovery = [r for r in rows if r.get("recovery")]
+            expected = Counter(dict.fromkeys(profile["targets"], profile["recovery_per_target"]))
+            if (any(r["split"] != "train" for r in recovery)
+                    or Counter(r["target"] for r in recovery) != expected):
+                raise ValueError("Expected the planned recovery count for every target in train only.")
     else:
         cells = CELLS
         if rows:
             scene = json.loads((scene_path(source, rows[0]) / "scene.json").read_text())
             cells = recorded_cells(scene)
-        validate_rows(source, rows, {"train": 3, "validation": 1, "test": 1}, cells)
+        counts = {"train": 3, "validation": 1, "test": 1}
+        validate_rows(source, rows, counts, cells)
     with new_run(destination) as staging:
-        for split in SPLITS:
+        for split in counts:
             export_split(source, staging / split, [r for r in rows if r["split"] == split])
         write_train_config(staging, destination)
         failures = []
@@ -250,6 +258,8 @@ def check(destination):
     report = {"optimizer_steps": 0, "backbone_for_check": cfg.policy.pretrained_backbone_weights,
               "camera_inputs": list(VIEWS), "splits": {}}
     for split in SPLITS:
+        if split == "validation" and not (destination / split).exists():
+            continue
         if split == "train":
             dataset = make_dataset(cfg)
             policy = make_policy(cfg.policy, ds_meta=dataset.meta).eval()
@@ -283,7 +293,7 @@ def check(destination):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=["export", "augment", "check"])
-    parser.add_argument("--source", type=Path, default=DEFAULT_ROOT / "full")
+    parser.add_argument("--source", type=Path, default=DEFAULT_ROOT / FULL_FOLDER)
     parser.add_argument("--recovery", type=Path, help="Recovery recordings for augment")
     parser.add_argument("--dataset", type=Path, default=DEFAULT_ROOT / "lerobot")
     args = parser.parse_args()
