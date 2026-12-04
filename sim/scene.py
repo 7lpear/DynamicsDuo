@@ -19,6 +19,12 @@ CAMERAS = ("camera1", "camera3")
 BOARD_SITE_GROUP = 4
 
 
+def set_play_view(camera):
+    """Look across the board from the open side of the desk."""
+    camera.lookat[:] = [-.025, -.018, .045]
+    camera.distance, camera.azimuth, camera.elevation = .68, 62, -54
+
+
 def board_cells(model):
     """Return the playable sites in the model's row-major order."""
     return tuple(model.site(i).name for i in range(model.nsite)
@@ -62,7 +68,8 @@ def add_board(world, assets, board):
         ET.SubElement(assets, "hfield", name="pockets", file="pockets.png",
                       size=numbers([width / 2, width / 2, depth, floor]))
         visual = dict(type="hfield", hfield="pockets", pos=numbers([0, 0, floor]))
-    ET.SubElement(board_body, "geom", **visual, name="board", rgba="0.90 0.89 0.85 1",
+    ET.SubElement(board_body, "geom", **visual, name="board",
+                  rgba=numbers(board.get("rgba", [.90, .89, .85, 1])),
                   contype="0", conaffinity="0")
     hidden = dict(group="3", rgba="0 0 0 0")
     ET.SubElement(world, "geom", type="box", name="pocket_floor", **hidden,
@@ -157,7 +164,8 @@ def add_adhesive_cameras(world, assets, cfg):
         frame = ET.SubElement(world, "body", name=camera["camera"] + "_stand",
                               pos=numbers(metres(camera["base_mm"])),
                               euler=numbers([0, 0, np.deg2rad(camera["yaw_deg"])]))
-        ET.SubElement(frame, "geom", type="mesh", mesh="adhesive_stand", rgba=".22 .27 .29 1")
+        ET.SubElement(frame, "geom", type="mesh", mesh="adhesive_stand",
+                      rgba=numbers(cfg.get("stand_rgba", [.22, .27, .29, 1])))
         lens = np.array(camera["lens_local_mm"])
         tilt = np.deg2rad(camera["tilt_down_deg"])
         forward = np.array([np.cos(tilt), 0, -np.sin(tilt)])
@@ -201,11 +209,7 @@ def add_rig(world, assets, cfg):
     add_camera(world, post, [.015, .015, .002])
 
 
-def add_tray(world, assets, cfg):
-    center = metres(cfg["center_mm"])
-    yaw = np.deg2rad(cfg["yaw_deg"])
-    tray = ET.SubElement(world, "body", name="supply_tray", pos=numbers(center),
-                         euler=numbers([0, 0, yaw]), mocap="true")
+def add_tray_geometry(tray, assets, cfg):
     print_mesh(assets, "printed_tray", cfg["mesh"])
     ET.SubElement(tray, "geom", name="tray_surface", type="mesh", mesh="printed_tray",
                   rgba=".27 .47 .42 1", contype="0", conaffinity="0")
@@ -217,9 +221,29 @@ def add_tray(world, assets, cfg):
                           inertia="convex")
             ET.SubElement(tray, "geom", name=mesh, type="mesh", mesh=mesh,
                           group="3", rgba="0 0 0 0")
+    return cfg["floor_height_mm"] if "floor_height_mm" in cfg else cfg["pad_height_mm"]
+
+
+def add_supply(world, assets, cfg):
+    center = metres(cfg["center_mm"])
+    yaw = np.deg2rad(cfg["yaw_deg"])
+    pose = dict(pos=numbers(center), euler=numbers([0, 0, yaw]))
+    if "mesh" in cfg:
+        tray = ET.SubElement(world, "body", name="supply_tray", mocap="true", **pose)
+        support = add_tray_geometry(tray, assets, cfg)
+    else:
+        area = ET.SubElement(world, "body", name="supply_area", **pose)
+        x, y = metres(cfg["size_mm"]) / 2
+        half_line = cfg["line_width_mm"] / 2000
+        ink = dict(rgba=".025 .025 .025 1", contype="0", conaffinity="0")
+        # Slightly above the table to avoid flicker. Only the tabletop supports the cubes.
+        for sign in (-1, 1):
+            box(area, [0, sign * (y - half_line), .00005], [x, half_line, .00005], **ink)
+            box(area, [sign * (x - half_line), 0, .00005],
+                [half_line, y - 2 * half_line, .00005], **ink)
+        support = 0.
     rotation = np.array([[np.cos(yaw), -np.sin(yaw)], [np.sin(yaw), np.cos(yaw)]])
     xy = center[:2] + metres(cfg["slots_xy_mm"]) @ rotation.T
-    support = cfg["floor_height_mm"] if "floor_height_mm" in cfg else cfg["pad_height_mm"]
     return [(*point, center[2] + support / 1000) for point in xy], yaw
 
 
@@ -242,7 +266,7 @@ def add_table(world, table):
         for i, x in enumerate((x0 + .035, x1 - .035)):
             for j, y in enumerate((y0 + .035, y1 - .035)):
                 box(world, [x, y, -(height+thickness)/2], [.014, .014, (height-thickness)/2],
-                    ".38 .39 .40 1", name=f"table_leg_{i}_{j}")
+                    numbers(table.get("leg_rgba", [.38, .39, .40, 1])), name=f"table_leg_{i}_{j}")
     box(world, [0, 0, -height-.01], [2, 2, .01], ".47 .46 .44 1", name="floor")
 
 
@@ -298,7 +322,7 @@ def load_scene(layout=DEFAULT_LAYOUT, *, occupied=None, stone_color="white",
                              euler=numbers([0, 0, yaw]),
                              gravcomp="1" if parked else "0")
         ET.SubElement(body, "freejoint", name=name + "_free")
-        rgba = "0 0 0 0" if parked else numbers(CUBE_RGBA[color])
+        rgba = "0 0 0 0" if parked else numbers(cfg["stone"].get("rgba", CUBE_RGBA[color]))
         if printed_stone:
             ET.SubElement(body, "geom", type="mesh", mesh="printed_stone", name=name + "_print",
                           rgba=rgba, contype="0", conaffinity="0", mass="0")
@@ -309,15 +333,21 @@ def load_scene(layout=DEFAULT_LAYOUT, *, occupied=None, stone_color="white",
             priority="1", solref=".006 1", solimp=".98 .995 .0002")
 
     sites = {s.get("name"): s.get("pos").split() for s in world.findall("site")}
-    if "tray" in cfg:
-        tray_slots, yaw = add_tray(world, assets, cfg["tray"])
-        if "pickup_tip_height_mm" in cfg["tray"]:
-            ET.SubElement(ET.SubElement(root, "custom"), "numeric", name="tray_pick_tip_height",
-                          data=str(cfg["tray"]["pickup_tip_height_mm"] / 1000))
+    supply = cfg.get("supply_area", cfg.get("tray"))
+    if supply is not None:
+        robot_slots, yaw = add_supply(world, assets, supply)
+        if "pickup_tip_height_mm" in supply:
+            ET.SubElement(ET.SubElement(root, "custom"), "numeric", name="supply_pick_tip_height",
+                          data=str(supply["pickup_tip_height_mm"] / 1000))
         hand_slots = [(*xy, 0.) for xy in metres(cfg["hand_stock_xy_mm"])]
         hand_color = "black" if stone_color == "white" else "white"
         history = {} if reserve_cubes else (occupied or {})
-        for color, slots, angle in ((stone_color, tray_slots, yaw), (hand_color, hand_slots, 0.)):
+        stocks = [(hand_color, hand_slots, 0.)]
+        if "supply_area" in cfg and len(robot_slots) == 1:
+            cube("pickup_stone" if reserve_cubes else "stone", robot_slots[0], stone_color, yaw=yaw)
+        else:
+            stocks.insert(0, (stone_color, robot_slots, yaw))
+        for color, slots, angle in stocks:
             used = list(history.values()).count(color)
             for index in range(used, len(slots)):
                 name = ("stone" if not reserve_cubes and color == stone_color and index == used

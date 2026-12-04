@@ -33,6 +33,50 @@ class SceneChecks(unittest.TestCase):
         for name in ("camera1", "camera3"):
             np.testing.assert_allclose(d.cam(name).xpos, poses[self.model.cam(name).id])
 
+    def test_front_and_left_views_relative_to_the_arm(self):
+        m, d = self.model, self.data
+        board = d.body("gomoku_board").xpos
+        front = board[:2] - d.body("follower_base").xpos[:2]
+        front /= np.linalg.norm(front)
+        left = np.array([-front[1], front[0]])
+        directions = []
+        for camera, side in (("camera3", front), ("camera1", left)):
+            cam = d.cam(camera)
+            offset = cam.xpos[:2] - board[:2]
+            self.assertGreater(offset @ side / np.linalg.norm(offset), .95)
+            forward = -cam.xmat.reshape(3, 3)[:, 2]
+            self.assertLess(forward[2], 0)
+            heading = forward[:2] / np.linalg.norm(forward[:2])
+            self.assertLess(heading @ side, -.95)
+            directions.append(heading)
+        self.assertLess(abs(directions[0] @ directions[1]), .10)
+
+        # The front image also includes the arm's joints in its parked pose.
+        arm = np.array([d.body("follower_" + link).xpos for link in
+                        ("shoulder", "upper_arm", "lower_arm", "wrist", "gripper", "jaw")])
+        cam = d.cam("camera3")
+        local = (arm - cam.xpos) @ cam.xmat.reshape(3, 3)
+        half_height = -local[:, 2] * np.tan(np.deg2rad(m.cam("camera3").fovy.item() / 2))
+        self.assertTrue(np.all(abs(local[:, 0]) < half_height * 4 / 3))
+        self.assertTrue(np.all(abs(local[:, 1]) < half_height))
+
+    def test_white_workcell_with_two_c920e_cameras(self):
+        m = self.model
+        surfaces = [m.geom("table"), m.geom("board"), m.geom("stone_print")]
+        surfaces.extend(m.geom(f"table_leg_{i}_{j}") for i, j in product(range(2), repeat=2))
+        surfaces.extend(m.geom(f"stock_black_{n}_print") for n in range(1, 6))
+        for name in CAMERAS:
+            stand = m.body(name + "_stand")
+            surfaces.append(m.geom(stand.geomadr.item()))
+            mount = m.body(name + "_mount")
+            np.testing.assert_allclose(mount.pos, [.0542, 0, .243])
+            np.testing.assert_allclose(m.geom(mount.geomadr.item()).size, [.047, .014, .013])
+            self.assertAlmostEqual(m.cam(name).fovy.item(), 43.3)
+        for geom in surfaces:
+            rgb = geom.rgba[:3]
+            self.assertGreaterEqual(rgb.min(), .8)
+            np.testing.assert_allclose(rgb, rgb[0])
+
     def test_table_dimensions_and_supported_fixtures(self):
         m, d = self.model, self.data
         top = m.geom("table").size
@@ -46,7 +90,7 @@ class SceneChecks(unittest.TestCase):
             leg = f"table_leg_{i}_{j}"
             z, half = d.geom(leg).xpos[2], m.geom(leg).size[2]
             np.testing.assert_allclose([z-half, z+half], [ground, center[2]-top[2]])
-        for body, half_xy in [("gomoku_board", [.075, .075]), ("supply_tray", [.050, .040]),
+        for body, half_xy in [("gomoku_board", [.075, .075]), ("supply_area", [.009, .009]),
                               ("camera1_stand", [.055, .048]), ("camera3_stand", [.055, .048])]:
             pose = d.body(body)
             with self.subTest(body=body):
@@ -55,15 +99,32 @@ class SceneChecks(unittest.TestCase):
                 clearance = top[:2] - abs(pose.xpos[:2] - center[:2]) - reach
                 self.assertTrue(np.all(clearance >= .005), clearance)
 
-    def test_both_cameras_frame_the_board_and_loaded_tray(self):
+    def test_single_pickup_stone_rests_on_the_table_within_the_outline(self):
+        m, d = self.model, self.data
+        area = m.body("supply_area")
+        edges = np.flatnonzero(m.geom_bodyid == area.id)
+        self.assertEqual(len(edges), 4)
+        self.assertTrue(np.all(m.geom_contype[edges] == 0))
+        self.assertTrue(np.all(m.geom_conaffinity[edges] == 0))
+        self.assertEqual(area.mocapid.item(), -1)
+        outer = (abs(m.geom_pos[edges, :2]) + m.geom_size[edges, :2]).max(axis=0)
+        np.testing.assert_allclose(outer, [.009, .009])
+        mujoco.mj_step(m, d, nstep=100)
+        table = m.geom("table").id
+        geom = m.geom("stone")
+        xy = abs(d.geom("stone").xpos[:2] - d.body("supply_area").xpos[:2])
+        self.assertTrue(np.all(xy + geom.size[:2] < .0075))
+        self.assertTrue(any({c.geom1, c.geom2} == {table, geom.id} for c in d.contact))
+
+    def test_both_cameras_frame_the_board_and_marked_supply(self):
         m, d = self.model, self.data
         stones = [m.body(i).name for i in range(m.nbody)
                   if m.body(i).name == "stone" or m.body(i).name.startswith("stock_")]
-        self.assertEqual(len(stones), 10)
+        self.assertCountEqual(stones, ["stone", *(f"stock_black_{n}" for n in range(1, 6))])
         points = list(product([-.075, .075], [-.075, .075], [0, .010]))
-        tray = d.body("supply_tray")
-        for corner in product([-.050, .050], [-.040, .040], [0, .0054]):
-            points.append(tray.xpos + tray.xmat.reshape(3, 3) @ corner)
+        area = d.body("supply_area")
+        for x, y in product([-.009, .009], repeat=2):
+            points.append(area.xpos + area.xmat.reshape(3, 3) @ [x, y, 0])
         for stone in stones:
             pose = d.geom(stone)
             for corner in product([-.006, .006], repeat=3):
@@ -80,6 +141,14 @@ class SceneChecks(unittest.TestCase):
                 # Leave room for pose differences at capture resolution (640 x 480).
                 self.assertTrue(np.all(abs(local[:, 0]) < (310 / 240) * half_height))
                 self.assertTrue(np.all(abs(local[:, 1]) < (230 / 240) * half_height))
+                # Being in frame is insufficient when the parked arm hides a cube.
+                visible_groups = np.array([1, 0, 0, 0, 0, 0], dtype=np.uint8)
+                hit = np.empty(1, dtype=np.int32)
+                for stone in stones:
+                    ray = d.geom(stone).xpos - cam.xpos
+                    mujoco.mj_ray(m, d, cam.xpos, ray / np.linalg.norm(ray),
+                                  visible_groups, True, -1, hit)
+                    self.assertEqual(hit[0], m.geom(stone + "_print").id, (name, stone))
 
     def test_printed_arm_parts_are_white_and_motors_remain_dark(self):
         plastic, motors = [], []

@@ -17,7 +17,7 @@ import numpy as np
 
 from .control import CHANNELS, FPS, RecoveryTeacher, SampledTeacher, run_actions
 from .game import BOARD_SIZE, CELLS, COLUMNS, Game, cells_for
-from .scene import CAMERAS, DEFAULT_WORKCELL, board_cells, load_scene
+from .scene import CAMERAS, DEFAULT_WORKCELL, board_cells, load_scene, set_play_view
 from .scoring import PlacementJudge
 
 
@@ -58,21 +58,27 @@ def new_run(destination):
             shutil.rmtree(run)
 
 
-def shift_loaded_tray(model, data, xy_offset, yaw=0.):
-    """Move the fixture and all loaded stones together about the active pickup."""
-    tray = model.body("supply_tray").mocapid.item()
-    pivot = data.joint("stone_free").qpos[:2].copy()
+def shift_pickup_stone(model, data, xy_offset, yaw=0.):
+    """Keep the whole pickup stone inside the painted square when applying jitter."""
+    pose = data.joint("stone_free").qpos
+    area = data.body("supply_area")
+    axes = area.xmat.reshape(3, 3)[:2, :2]
+    edges = model.geom_bodyid == area.id
+    sizes = model.geom_size[edges, :2]
+    inside = (abs(model.geom_pos[edges, :2]) + sizes).max(axis=0) - 2 * sizes.min()
+    cube_axes = data.geom("stone").xmat.reshape(3, 3)[:2, :2]
+    cube_half = model.geom("stone").size[:2]
     rot = np.array([[np.cos(yaw), -np.sin(yaw)], [np.sin(yaw), np.cos(yaw)]])
+    room = inside - abs(axes.T @ rot @ cube_axes) @ cube_half
+    if np.any(room < 0):
+        yaw = 0.
+        room = inside - abs(axes.T @ cube_axes) @ cube_half
+    start = axes.T @ (pose[:2] - area.xpos[:2])
+    xy_offset = axes @ (np.clip(start + axes.T @ xy_offset, -room, room) - start)
     delta_quat = np.array([np.cos(yaw / 2), 0, 0, np.sin(yaw / 2)])
-    def transform(pos, quat):
-        pos[:2] = pivot + xy_offset + rot @ (pos[:2] - pivot)
-        mujoco.mju_mulQuat(quat, delta_quat, quat.copy())
-    transform(data.mocap_pos[tray], data.mocap_quat[tray])
-    for i in range(model.njnt):
-        name = model.joint(i).name
-        if name == "stone_free" or name.startswith("stock_white_"):
-            pose = data.joint(name).qpos
-            transform(pose[:3], pose[3:])
+    pose[:2] += xy_offset
+    mujoco.mju_mulQuat(pose[3:], delta_quat, pose[3:].copy())
+    return xy_offset
 
 
 def initial_scene(run, occupied, *, seed=0, supply_mm=0., yaw_deg=0., arm_deg=0., recovery=None):
@@ -85,7 +91,7 @@ def initial_scene(run, occupied, *, seed=0, supply_mm=0., yaw_deg=0., arm_deg=0.
     xy_offset = rng.uniform(-supply_mm, supply_mm, 2)
     yaw = np.deg2rad(rng.uniform(-yaw_deg, yaw_deg))
     cube_pose = data.joint("stone_free").qpos
-    shift_loaded_tray(model, data, xy_offset / 1000, yaw)
+    shift_pickup_stone(model, data, xy_offset / 1000, yaw)
     arm_offset = rng.uniform(-arm_deg, arm_deg, 5)
     for name, delta in zip(CHANNELS[:-1], arm_offset, strict=True):
         joint = model.joint("follower_" + name)
@@ -100,7 +106,7 @@ def initial_scene(run, occupied, *, seed=0, supply_mm=0., yaw_deg=0., arm_deg=0.
         angle = rng.uniform(-np.pi, np.pi)
         offset = rng.uniform(.007, .011) * np.array([np.cos(angle), np.sin(angle)])
         if recovery == "displaced":
-            shift_loaded_tray(model, data, offset)
+            offset = shift_pickup_stone(model, data, offset)
             approach_xy = nominal_xy
         else:
             approach_xy = nominal_xy + offset
@@ -257,8 +263,7 @@ def replay(directory, watch=False):
             display = restore(model, initial)
             window = stack.enter_context(viewer.launch_passive(model, display))
             with window.lock():
-                window.cam.lookat[:] = [-.04, .012, .055]
-                window.cam.distance, window.cam.azimuth, window.cam.elevation = .56, -88, -48
+                    set_play_view(window.cam)
             start = time.monotonic() - data.time
 
             def sync(timestamp):

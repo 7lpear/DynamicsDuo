@@ -11,6 +11,7 @@ import mujoco.viewer
 import numpy as np
 
 from .game import BOARD_SIZE, CELLS, COLUMNS
+from .scene import set_play_view
 
 
 class NativeGame:
@@ -26,8 +27,7 @@ class NativeGame:
         self.model_revision = 0
         self.centers = np.array([match.data.site(cell).xpos.copy() for cell in CELLS])
         with viewer.lock():
-            viewer.cam.lookat[:] = [-.04, .012, .055]
-            viewer.cam.distance, viewer.cam.azimuth, viewer.cam.elevation = .56, -88, -48
+            set_play_view(viewer.cam)
         if not match.game.outcome and target is not None:
             self.start_robot()
         self.update_overlay()

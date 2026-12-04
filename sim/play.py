@@ -12,13 +12,14 @@ from .board_policy import BUNDLED_BOARD, BoardPolicy
 from .control import finish_frames
 from .game import Game
 from .placement import Placer
-from .scene import CUBE_RGBA, load_scene, stock_name
+from .scene import load_scene, stock_name
 
 
 class Match:
     def __init__(self, moves=(), *, board_model=BUNDLED_BOARD, arm_model=None, device="cpu"):
         self.game = Game(moves)
         self.model = self.data = None
+        self.pickup_color = None
         self.placed = set()
         self.checkpoint = None
         self.device = device
@@ -48,13 +49,13 @@ class Match:
     def choose_move(self):
         return self.board_policy.choose_move(self.game) if self.board_policy else self.game.choose_move()
 
-    def _show_stone(self, name, color=None):
-        self.model.body_gravcomp[self.model.body(name).id] = int(color is None)
-        self.model.geom(name + "_print").rgba[:] = CUBE_RGBA[color] if color else 0
+    def _set_stone_visible(self, name, visible):
+        self.model.body_gravcomp[self.model.body(name).id] = int(not visible)
+        self.model.geom(name + "_print").rgba[3] = float(visible)
 
     def _take_stone(self, cell, color, *, by_hand=False):
         used = sum(self.game.board[c] == color for c in self.placed)
-        source = stock_name(color, used)
+        source = "pickup_stone" if color == self.pickup_color else stock_name(color, used)
         name = "at_" + cell
         stock = self.data.joint(source + "_free")
         active = self.data.joint(name + "_free")
@@ -68,18 +69,29 @@ class Match:
         if by_hand:
             active.qpos[:] = [*self.data.site(cell).xpos, 1, 0, 0, 0]
             active.qvel[:] = 0
-        self._show_stone(source)
-        self._show_stone(name, color)
+        self.model.geom(name + "_print").rgba[:3] = self.model.geom(source + "_print").rgba[:3]
+        self._set_stone_visible(source, False)
+        self._set_stone_visible(name, True)
         return source
 
     def sync_board(self, robot_color="white"):
         """Introduce newly entered moves, leaving all existing cubes in place."""
         if self.model is None:
             self.model, self.data = load_scene(reserve_cubes=True, stone_color=robot_color)
+            if mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, "pickup_stone") >= 0:
+                self.pickup_color = robot_color
         for cell, color in self.game.board.items():
             if cell not in self.placed:
                 self._take_stone(cell, color, by_hand=True)
                 self.placed.add(cell)
+        # Stage one fresh cube for the next robot turn, including resumed games.
+        if self.pickup_color and not self.game.outcome and self.checkpoint is None:
+            if not self.model.geom("pickup_stone_print").rgba[3]:
+                stock = self.data.joint("pickup_stone_free")
+                addr = self.model.joint("pickup_stone_free").qposadr.item()
+                stock.qpos[:] = self.model.qpos0[addr:addr+7]
+                stock.qvel[:] = 0
+                self._set_stone_visible("pickup_stone", True)
         mujoco.mj_forward(self.model, self.data)
 
     def human_move(self, cell):
@@ -99,8 +111,8 @@ class Match:
         if self.checkpoint is not None:
             # Preserve the failed scene for inspection until the next attempt.
             previous, source, state = self.checkpoint
-            self._show_stone("at_" + previous)
-            self._show_stone(source, color)
+            self._set_stone_visible("at_" + previous, False)
+            self._set_stone_visible(source, True)
             mujoco.mj_setState(model, data, state, state_type)
             mujoco.mj_forward(model, data)
         state = np.empty(mujoco.mj_stateSize(model, state_type))
@@ -122,6 +134,7 @@ class Match:
             game.play(target)
             self.placed.add(target)
             self.checkpoint = None
+            self.sync_board()
         if image:
             path = Path(image)
             path.parent.mkdir(parents=True, exist_ok=True)

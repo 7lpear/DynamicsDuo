@@ -30,10 +30,10 @@ def main():
 
     args.render.mkdir(parents=True, exist_ok=True)
     overview = mujoco.MjvCamera()
-    overview.lookat[:] = [.025, .014, .012]
+    overview.lookat[:] = [.070, .025, .020]
     overview.distance = 1.0
-    overview.azimuth = 69
-    overview.elevation = -26
+    overview.azimuth = 14
+    overview.elevation = -40
     with mujoco.Renderer(model, 480, 640) as renderer:
         cameras = [(model.cam(i).name, model.cam(i).name) for i in range(model.ncam)]
         for name, camera in [("overview", overview), *cameras]:

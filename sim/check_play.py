@@ -57,11 +57,13 @@ class GameChecks(unittest.TestCase):
 
         with patch("sim.play.Placer.placement_frames", failed_placement):
             self.assertFalse(match.robot_move()["success"])
+        self.assertEqual(match.model.geom("pickup_stone_print").rgba[3], 0)
         self.assertEqual(match.game.board, {"B2": "black"})
         self.assertEqual(match.game.turn, "white")
         self.assertTrue(match.robot_move()["success"])
-        self.assertEqual(match.model.geom("stock_white_1_print").rgba[3], 0)
-        self.assertEqual(match.model.geom("stock_white_2_print").rgba[3], 1)
+        self.assertEqual(match.model.geom("pickup_stone_print").rgba[3], 1)
+        np.testing.assert_allclose(match.data.body("pickup_stone").xpos,
+                                   match.data.body("supply_area").xpos)
 
     def test_act_inference_error_preserves_turn_for_ik_retry(self):
         match = Match(["A1"])
@@ -82,6 +84,8 @@ class GameChecks(unittest.TestCase):
         model, data = match.model, match.data
         first = match.robot_move()
         self.assertTrue(first["success"], first)
+        for name in ("at_B2_print", "at_" + first["observed"] + "_print", "pickup_stone_print"):
+            np.testing.assert_allclose(model.geom(name).rgba, [.98, .98, .98, 1])
         parked_time = data.time
         robot_cube = data.joint("at_" + first["observed"] + "_free").qpos.copy()
         match.human_move("A3")
@@ -113,7 +117,7 @@ class GameChecks(unittest.TestCase):
 
 
 class PlacementChecks(unittest.TestCase):
-    def test_pick_from_each_tray_position_preserves_neighboring_stock(self):
+    def test_single_pickup_preserves_neighboring_stock_on_occupied_boards(self):
         for used in range(5):
             occupied = dict.fromkeys(CELLS[:used], "white")
             model, data = load_scene(occupied=occupied)

@@ -80,6 +80,17 @@ class DemoChecks(unittest.TestCase):
             self.assertTrue(np.any(data.ctrl != model.key_ctrl[0]))
             self.assertLessEqual(np.abs(data.ctrl - model.key_ctrl[0]).max(), np.deg2rad(2))
 
+    def test_displaced_stock_stays_inside_fixed_marking(self):
+        with TemporaryDirectory() as tmp:
+            model, initial = initial_scene(Path(tmp), {}, seed=17, supply_mm=40,
+                                           yaw_deg=75, recovery="displaced")
+            data = restore(model, initial)
+            area = data.body("supply_area")
+            np.testing.assert_allclose(area.xpos, [.028, -.122, 0.])
+            cube = data.geom("stone")
+            extent = abs(cube.xmat.reshape(3, 3)[:2, :2]) @ model.geom("stone").size[:2]
+            self.assertTrue(np.all(abs(cube.xpos[:2] - area.xpos[:2]) + extent <= .0075 + 1e-9))
+
     def test_batch_is_published_only_on_completion(self):
         with TemporaryDirectory() as tmp:
             destination = Path(tmp) / "batch"
