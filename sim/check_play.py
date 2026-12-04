@@ -100,7 +100,8 @@ class GameChecks(unittest.TestCase):
         model, data = match.model, match.data
         first = match.robot_move()
         self.assertTrue(first["success"], first)
-        for name in ("at_B2_print", "at_" + first["observed"] + "_print", "pickup_stone_print"):
+        np.testing.assert_allclose(model.geom("at_B2_print").rgba, [.07, .07, .075, 1])
+        for name in ("at_" + first["observed"] + "_print", "pickup_stone_print"):
             np.testing.assert_allclose(model.geom(name).rgba, [.98, .98, .98, 1])
         parked_time = data.time
         robot_cube = data.joint("at_" + first["observed"] + "_free").qpos.copy()
