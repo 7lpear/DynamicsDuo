@@ -10,7 +10,7 @@ from .board_policy import BUNDLED_BOARD, BoardPolicy, evaluate
 from .game import CELLS, Game
 from .placement import Placer
 from .play import Match
-from .scene import load_scene
+from .scene import DEFAULT_LAYOUT, load_scene
 
 
 class GameChecks(unittest.TestCase):
@@ -78,6 +78,22 @@ class GameChecks(unittest.TestCase):
         match.arm_policy = None
         self.assertTrue(match.robot_move()["success"])
 
+    def test_human_places_black_stone_without_table_stock(self):
+        match = Match(layout=DEFAULT_LAYOUT.with_name("layout_single_tray.json"))
+        match.sync_board()
+        with self.assertRaises(KeyError):
+            match.model.body("stock_black_1")
+        match.human_move("B2")
+        np.testing.assert_allclose(match.data.body("at_B2").xpos, match.data.site("B2").xpos)
+        self.assertEqual(match.model.geom("at_B2_print").rgba[3], 1)
+        result = match.robot_move()
+        self.assertTrue(result["success"], result)
+        self.assertEqual(match.model.geom("stock_white_1_print").rgba[3], 1)
+        with self.assertRaises(KeyError):
+            match.model.body("stock_white_2")
+        np.testing.assert_allclose(match.data.body("stock_white_1").xpos,
+                                   match.data.site("single_tray_supply").xpos)
+
     def test_consecutive_turns_share_the_workcell(self):
         match = Match()
         match.human_move("B2")
@@ -121,14 +137,10 @@ class PlacementChecks(unittest.TestCase):
         for used in range(5):
             occupied = dict.fromkeys(CELLS[:used], "white")
             model, data = load_scene(occupied=occupied)
-            neighbors = [model.body(i).name for i in range(model.nbody)
-                         if model.body(i).name.startswith("stock_")]
-            initial = [data.body(n).xpos.copy() for n in neighbors]
-            with self.subTest(slot=used + 1):
+            with self.subTest(white_moves=used):
                 result = Placer(model, data).place("C3", occupied)
                 self.assertTrue(result["success"], result)
-                for n, start in zip(neighbors, initial):
-                    np.testing.assert_allclose(data.body(n).xpos, start, atol=.0003)
+                self.assertEqual(result["displaced"], [])
 
     def test_physical_placement_in_every_empty_cell(self):
         model, data = load_scene()

@@ -76,6 +76,12 @@ class DemoChecks(unittest.TestCase):
             data = restore(model, initial)
             np.testing.assert_array_equal(data.joint("stone_free").qpos,
                                           scene["supply_pose_xyz_m_quat_wxyz"])
+            home = mujoco.MjData(model)
+            np.testing.assert_array_equal(data.mocap_pos, home.mocap_pos)
+            np.testing.assert_array_equal(data.mocap_quat, home.mocap_quat)
+            offset = data.joint("stone_free").qpos[:2] - home.joint("stone_free").qpos[:2]
+            self.assertGreater(np.linalg.norm(offset), 0)
+            self.assertLessEqual(np.abs(offset).max(), .003)
             np.testing.assert_array_equal(data.ctrl, scene["initial_joint_rad"])
             self.assertTrue(np.any(data.ctrl != model.key_ctrl[0]))
             self.assertLessEqual(np.abs(data.ctrl - model.key_ctrl[0]).max(), np.deg2rad(2))

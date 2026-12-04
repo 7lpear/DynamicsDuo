@@ -15,7 +15,7 @@ import av
 
 from .demos import CAMERAS, FPS, HEIGHT, WIDTH, initial_scene, new_run, record, replay, write_json
 from .game import BOARD_SIZE, CELLS
-from .scene import DEFAULT_WORKCELL
+from .scene import DEFAULT_LAYOUT, DEFAULT_WORKCELL
 
 
 DEFAULT_ROOT = Path("outputs/mujoco/act_prep_tictactoe")
@@ -23,6 +23,7 @@ DEFAULT_TARGET = "B2"
 SINGLE_COUNTS = {"train": 50, "validation": 10, "test": 10}
 RECOVERY_COUNTS = {"train": 20}
 FULL_FOLDER = "full_50_20"
+FULL_STONE_JITTER_MM = 5.
 FULL_BASIC_PER_CELL = SINGLE_COUNTS["train"]
 FULL_RECOVERY_PER_CELL = RECOVERY_COUNTS["train"]
 FULL_COUNTS = {"train": FULL_BASIC_PER_CELL + FULL_RECOVERY_PER_CELL, "test": 10}
@@ -74,7 +75,7 @@ def plan(stage, seed, target=DEFAULT_TARGET):
                 if is_recovery or (kind == "clear" and cell == DEFAULT_TARGET):
                     kind = "empty"
                 spec = dict(name=f"full-{split}-{cell}-{repeat:02d}", split=split,
-                            seed=scene_seed, kind=kind, targets=[cell], supply_mm=3.,
+                            seed=scene_seed, kind=kind, targets=[cell], supply_mm=FULL_STONE_JITTER_MM,
                             yaw_deg=5., arm_deg=0. if is_recovery else 2.,
                             occupied=board_for(cell, kind, np.random.default_rng(scene_seed)))
                 if is_recovery:
@@ -107,6 +108,7 @@ def collect_group(job):
     if not folder.exists():
         with new_run(folder) as staging:
             initial_scene(staging, occupied, recovery=spec.get("recovery"),
+                          layout=Path(spec.get("layout", DEFAULT_LAYOUT)),
                           **{k: spec[k] for k in ("seed", "supply_mm", "yaw_deg", "arm_deg")})
             write_json(staging / "condition.json", spec)
     if json.loads((folder / "condition.json").read_text()) != spec:
@@ -116,7 +118,9 @@ def collect_group(job):
         raise ValueError(f"Existing scene has a different camera setup: {folder}. Choose a new --root.")
     if scene.get("board_size") != BOARD_SIZE:
         raise ValueError(f"Existing scene has a different board size: {folder}. Choose a new --root.")
-    if scene.get("workcell") != DEFAULT_WORKCELL:
+    if scene.get("supply_jitter") != "stone_only":
+        raise ValueError(f"Existing scene uses a different supply randomization: {folder}. Choose a new --root.")
+    if scene.get("workcell") != spec.get("workcell", DEFAULT_WORKCELL):
         raise ValueError(f"Existing scene uses another physical workcell: {folder}. Choose a new --root.")
     if spec["name"].startswith(("single-", "recovery-")):
         share_model_snapshot(root, folder)
@@ -170,15 +174,23 @@ def check_pilot(root, rows):
         raise ValueError("Pilot pair must change supply pose and preserve the initial arm pose")
 
 
-def collect(root, stage, seed, workers, target=DEFAULT_TARGET):
+def collect(root, stage, seed, workers, target=DEFAULT_TARGET, layout=None):
     folder = f"{stage}_{target}" if stage in ("single", "recovery") else stage
     root = root / (FULL_FOLDER if stage == "full" else folder)
     root.mkdir(parents=True, exist_ok=True)
     specs = plan(stage, seed, target)
+    layout_info = {}
+    if layout is not None:
+        layout = layout.resolve(strict=True)
+        content = layout.read_bytes()
+        layout_info = dict(layout=str(layout), layout_sha256=sha256(content).hexdigest(),
+                           workcell=json.loads(content)["workcell"])
+        for spec in specs:
+            spec.update(layout_info)
     if stage != "pilot":
         counts = {"single": SINGLE_COUNTS, "recovery": RECOVERY_COUNTS, "full": FULL_COUNTS}[stage]
         profile = dict(stage=stage, targets=list(CELLS) if stage == "full" else [target],
-                       counts_per_target=counts, seed=seed)
+                       counts_per_target=counts, seed=seed, **layout_info)
         if stage == "full":
             profile["recovery_per_target"] = FULL_RECOVERY_PER_CELL
         profile_path = root / "plan.json"
@@ -253,11 +265,12 @@ def main():
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
     parser.add_argument("--seed", type=int, default=8101)
     parser.add_argument("--workers", type=int, default=2)
+    parser.add_argument("--layout", type=Path, help="Workcell layout JSON to use for collection")
     args = parser.parse_args()
     if args.stage == "status":
         status(args.root)
     else:
-        collect(args.root, args.stage, args.seed, args.workers, args.target)
+        collect(args.root, args.stage, args.seed, args.workers, args.target, args.layout)
 
 
 if __name__ == "__main__":

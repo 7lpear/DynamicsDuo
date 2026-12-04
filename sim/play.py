@@ -12,16 +12,19 @@ from .board_policy import BUNDLED_BOARD, BoardPolicy
 from .control import finish_frames
 from .game import Game
 from .placement import Placer
-from .scene import load_scene, stock_name
+from .scene import CUBE_RGBA, DEFAULT_LAYOUT, load_scene, stock_name
 
 
 class Match:
-    def __init__(self, moves=(), *, board_model=BUNDLED_BOARD, arm_model=None, device="cpu"):
+    def __init__(self, moves=(), *, board_model=BUNDLED_BOARD, arm_model=None, device="cpu",
+                 layout=DEFAULT_LAYOUT):
         self.game = Game(moves)
+        self.layout = layout
         self.model = self.data = None
-        self.pickup_color = None
+        self.pickup_name = self.pickup_color = None
         self.placed = set()
         self.checkpoint = None
+        self.single_tray_site = -1
         self.device = device
         self.arm_model = self.arm_policy = None
         self.set_models(board_model, arm_model)
@@ -53,12 +56,30 @@ class Match:
         self.model.body_gravcomp[self.model.body(name).id] = int(not visible)
         self.model.geom(name + "_print").rgba[3] = float(visible)
 
+    def _refill_pickup(self):
+        joint = self.pickup_name + "_free"
+        stock = self.data.joint(joint)
+        if self.single_tray_site >= 0:
+            site = self.model.site(self.single_tray_site)
+            stock.qpos[:] = [*self.data.site(site.id).xpos, *self.data.xquat[site.bodyid.item()]]
+        else:
+            addr = self.model.joint(joint).qposadr.item()
+            stock.qpos[:] = self.model.qpos0[addr:addr+7]
+        stock.qvel[:] = 0
+        self._set_stone_visible(self.pickup_name, True)
+
     def _take_stone(self, cell, color, *, by_hand=False):
         used = sum(self.game.board[c] == color for c in self.placed)
-        source = "pickup_stone" if color == self.pickup_color else stock_name(color, used)
+        source = self.pickup_name if color == self.pickup_color else stock_name(color, used)
         name = "at_" + cell
-        stock = self.data.joint(source + "_free")
         active = self.data.joint(name + "_free")
+        if by_hand and mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, source + "_free") < 0:
+            active.qpos[:] = [*self.data.site(cell).xpos, 1, 0, 0, 0]
+            active.qvel[:] = 0
+            self.model.geom(name + "_print").rgba[:3] = CUBE_RGBA[color][:3]
+            self._set_stone_visible(name, True)
+            return None
+        stock = self.data.joint(source + "_free")
         # Keep cell body names stable for recording and scoring. Hand over the
         # stock stone's actual pose and velocity, including any earlier disturbance.
         parked_pose = active.qpos.copy()
@@ -77,21 +98,22 @@ class Match:
     def sync_board(self, robot_color="white"):
         """Introduce newly entered moves, leaving all existing cubes in place."""
         if self.model is None:
-            self.model, self.data = load_scene(reserve_cubes=True, stone_color=robot_color)
+            self.model, self.data = load_scene(self.layout, reserve_cubes=True, stone_color=robot_color)
+            self.single_tray_site = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, "single_tray_supply")
             if mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, "pickup_stone") >= 0:
+                self.pickup_name = "pickup_stone"
+            elif self.single_tray_site >= 0:
+                self.pickup_name = stock_name(robot_color, 0)
+            if self.pickup_name:
                 self.pickup_color = robot_color
         for cell, color in self.game.board.items():
             if cell not in self.placed:
                 self._take_stone(cell, color, by_hand=True)
                 self.placed.add(cell)
         # Stage one fresh cube for the next robot turn, including resumed games.
-        if self.pickup_color and not self.game.outcome and self.checkpoint is None:
-            if not self.model.geom("pickup_stone_print").rgba[3]:
-                stock = self.data.joint("pickup_stone_free")
-                addr = self.model.joint("pickup_stone_free").qposadr.item()
-                stock.qpos[:] = self.model.qpos0[addr:addr+7]
-                stock.qvel[:] = 0
-                self._set_stone_visible("pickup_stone", True)
+        if self.pickup_name and not self.game.outcome and self.checkpoint is None:
+            if not self.model.geom(self.pickup_name + "_print").rgba[3]:
+                self._refill_pickup()
         mujoco.mj_forward(self.model, self.data)
 
     def human_move(self, cell):
@@ -164,6 +186,7 @@ def main(argv=None):
     parser.add_argument("--moves", nargs="*", default=[], help="Prior moves in alternating order")
     parser.add_argument("--watch", action="store_true", help="Keep the simulation window open")
     parser.add_argument("--model-dir", type=Path, default=Path("models"), help="Folder to scan in the model picker")
+    parser.add_argument("--layout", type=Path, default=DEFAULT_LAYOUT, help="Workcell layout JSON")
     parser.add_argument("--board-model", type=Path, default=BUNDLED_BOARD, help="3x3 *.ttt.json checkpoint")
     parser.add_argument("--arm-model", type=Path, help="Local ACT pretrained model directory (default: IK)")
     parser.add_argument("--device", choices=("cpu", "cuda", "mps"), default="cpu", help="ACT inference device")
@@ -172,7 +195,8 @@ def main(argv=None):
     if args.board_panel and not args.interactive:
         parser.error("--board-panel requires --interactive")
     try:
-        match = Match(args.moves, board_model=args.board_model, arm_model=args.arm_model, device=args.device)
+        match = Match(args.moves, board_model=args.board_model, arm_model=args.arm_model, device=args.device,
+                      layout=args.layout)
         if args.target is not None:
             match.game.validate(args.target)
     except (OSError, ValueError, RuntimeError) as error:

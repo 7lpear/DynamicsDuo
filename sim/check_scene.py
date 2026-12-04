@@ -82,6 +82,7 @@ class SceneChecks(unittest.TestCase):
         top = m.geom("table").size
         center = d.geom("table").xpos
         np.testing.assert_allclose(2 * top, [.600, .400, .020])
+        np.testing.assert_allclose(m.geom("table").rgba, [.84, .84, .84, 1])
         surface = center[2] + top[2]
         ground = d.geom("floor").xpos[2] + m.geom("floor").size[2]
         self.assertAlmostEqual(surface, 0.)
@@ -165,7 +166,6 @@ class SceneChecks(unittest.TestCase):
 
     def test_all_pockets_support_the_stone(self):
         d = self.data
-        self.assertEqual(self.model.nsite, 9)
         self.assertEqual(board_cells(self.model), CELLS)
         stone = self.model.geom("stone")
         self.assertEqual(stone.type.item(), mujoco.mjtGeom.mjGEOM_BOX)

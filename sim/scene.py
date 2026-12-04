@@ -212,7 +212,7 @@ def add_rig(world, assets, cfg):
 def add_tray_geometry(tray, assets, cfg):
     print_mesh(assets, "printed_tray", cfg["mesh"])
     ET.SubElement(tray, "geom", name="tray_surface", type="mesh", mesh="printed_tray",
-                  rgba=".27 .47 .42 1", contype="0", conaffinity="0")
+                  rgba=numbers(cfg.get("rgba", [.27, .47, .42, 1])), contype="0", conaffinity="0")
     # Separate convex pieces keep the low walls from filling the open interior.
     with np.load(WORKCELL_ASSETS / cfg["collision"]) as parts:
         for key, vertices in parts.items():
@@ -231,6 +231,10 @@ def add_supply(world, assets, cfg):
     if "mesh" in cfg:
         tray = ET.SubElement(world, "body", name="supply_tray", mocap="true", **pose)
         support = add_tray_geometry(tray, assets, cfg)
+        if len(cfg["slots_xy_mm"]) == 1:
+            position = metres([*cfg["slots_xy_mm"][0], support])
+            ET.SubElement(tray, "site", name="single_tray_supply", pos=numbers(position),
+                          size=".001", rgba="0 0 0 0")
     else:
         area = ET.SubElement(world, "body", name="supply_area", **pose)
         x, y = metres(cfg["size_mm"]) / 2
@@ -263,11 +267,31 @@ def add_table(world, table):
     if "height_mm" in table:
         # Only the outer desk dimensions were measured. Inset square legs
         # leave the working edge clear for the arm's clamp.
+        leg_color = numbers(table.get("leg_rgba", [.38, .39, .40, 1]))
         for i, x in enumerate((x0 + .035, x1 - .035)):
             for j, y in enumerate((y0 + .035, y1 - .035)):
                 box(world, [x, y, -(height+thickness)/2], [.014, .014, (height-thickness)/2],
-                    numbers(table.get("leg_rgba", [.38, .39, .40, 1])), name=f"table_leg_{i}_{j}")
+                    leg_color, name=f"table_leg_{i}_{j}")
     box(world, [0, 0, -height-.01], [2, 2, .01], ".47 .46 .44 1", name="floor")
+
+
+def add_arm_clamp(world, table, arm):
+    axis, edge_index, yaw = {
+        "left": (0, 0, 0), "front": (1, 0, 90),
+        "right": (0, 1, 180), "back": (1, 1, -90),
+    }[arm.get("clamp_edge", "left")]
+    axes = ("x_limits_mm", "y_limits_mm")
+    origin = metres(arm["base_mm"][:2])
+    origin[axis] = table[axes[axis]][edge_index] / 1000
+    inward = np.zeros(2)
+    inward[axis] = 1 if edge_index == 0 else -1
+    rotation = numbers([0, 0, np.deg2rad(yaw)])
+    underside = -table["thickness_mm"] / 1000
+    top, bottom = .019, underside - .010
+    box(world, [*(origin - .008 * inward), (bottom + top) / 2],
+        [.008, .017, (top - bottom) / 2], DARK, name="arm_clamp_side", euler=rotation)
+    box(world, [*(origin + .007 * inward), underside - .005],
+        [.020, .017, .005], DARK, name="arm_clamp_jaw", euler=rotation)
 
 
 def load_scene(layout=DEFAULT_LAYOUT, *, occupied=None, stone_color="white",
@@ -300,13 +324,7 @@ def load_scene(layout=DEFAULT_LAYOUT, *, occupied=None, stone_color="white",
     arm = cfg["follower"]
     bodies = add_follower(world, assets, actuator, arm["base_mm"], arm["yaw_deg"],
                           arm.get("plastic_rgba", (.92, .92, .90, 1)))
-    y = arm["base_mm"][1] / 1000
-    edge = table["x_limits_mm"][0] / 1000
-    underside = -table["thickness_mm"] / 1000
-    top, bottom = .019, underside-.010
-    box(world, [edge-.008, y, (bottom+top)/2],
-        [.008, .017, (top-bottom)/2], DARK, name="arm_clamp_side")
-    box(world, [edge+.007, y, underside-.005], [.020, .017, .005], DARK, name="arm_clamp_jaw")
+    add_arm_clamp(world, table, arm)
     if cfg.get("wrist"):
         lens = metres(cfg["wrist"]["lens_mm"])
         strut(bodies["gripper"], [-.012, -.019, -.020], lens + [0, 0, .015], .004)
@@ -339,7 +357,7 @@ def load_scene(layout=DEFAULT_LAYOUT, *, occupied=None, stone_color="white",
         if "pickup_tip_height_mm" in supply:
             ET.SubElement(ET.SubElement(root, "custom"), "numeric", name="supply_pick_tip_height",
                           data=str(supply["pickup_tip_height_mm"] / 1000))
-        hand_slots = [(*xy, 0.) for xy in metres(cfg["hand_stock_xy_mm"])]
+        hand_slots = [(*xy, 0.) for xy in metres(cfg.get("hand_stock_xy_mm", []))]
         hand_color = "black" if stone_color == "white" else "white"
         history = {} if reserve_cubes else (occupied or {})
         stocks = [(hand_color, hand_slots, 0.)]
@@ -349,15 +367,33 @@ def load_scene(layout=DEFAULT_LAYOUT, *, occupied=None, stone_color="white",
             stocks.insert(0, (stone_color, robot_slots, yaw))
         for color, slots, angle in stocks:
             used = list(history.values()).count(color)
+            if color == stone_color and len(slots) == 1:
+                used = 0
             for index in range(used, len(slots)):
                 name = ("stone" if not reserve_cubes and color == stone_color and index == used
                         else stock_name(color, index))
                 cube(name, slots[index], color, yaw=angle)
     else:
         supply = [*metres(cfg["stone"]["supply_xy_mm"]), .0001]
+        marker = cfg["stone"].get("supply_marker")
+        if marker:
+            x, y = supply[:2]
+            inner_half, half_line = metres([marker["inner_width_mm"], marker["line_width_mm"]]) / 2
+            edge = inner_half + half_line
+            # A thin visual mark on the table with no physical contact.
+            for index, (dx, dy, hx, hy) in enumerate((
+                (0, -edge, edge + half_line, half_line),
+                (0, edge, edge + half_line, half_line),
+                (-edge, 0, half_line, inner_half),
+                (edge, 0, half_line, inner_half),
+            )):
+                box(world, [x + dx, y + dy, .00005], [hx, hy, .00005],
+                    ".03 .03 .03 1", name=f"supply_marker_{index}", contype="0", conaffinity="0")
         if reserve_cubes:
             ET.SubElement(world, "site", name="cube_supply", pos=numbers(supply),
                           size=".001", rgba="0 0 0 0")
+            if printed_stone:
+                cube("pickup_stone", supply, stone_color)
         else:
             cube("stone", supply, stone_color)
     if reserve_cubes:

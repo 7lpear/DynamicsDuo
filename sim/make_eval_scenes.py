@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .collect_act import DEFAULT_ROOT, DEFAULT_TARGET, board_for, share_model_snapshot
+from .collect_act import DEFAULT_ROOT, DEFAULT_TARGET, FULL_STONE_JITTER_MM, board_for, share_model_snapshot
 from .demos import FPS, initial_scene, new_run, write_json
 from .game import CELLS
 
@@ -25,7 +25,8 @@ def generate(destination, per_cell, seed, frames):
                 name = f"eval-{cell}-{repeat:03d}"
                 folder = staging / name
                 folder.mkdir()
-                initial_scene(folder, occupied, seed=scene_seed, supply_mm=3., yaw_deg=5., arm_deg=2.)
+                initial_scene(folder, occupied, seed=scene_seed, supply_mm=FULL_STONE_JITTER_MM,
+                              yaw_deg=5., arm_deg=2.)
                 # Board layouts contain at most one pre-placed black cube.
                 layout = next(iter(occupied), "empty")
                 share_model_snapshot(staging, folder, f"shared_scene_{layout}.mjb")
