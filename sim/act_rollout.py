@@ -1,4 +1,4 @@
-"""Score a trained ACT policy in closed-loop MuJoCo placement episodes."""
+"""Score a trained ACT or SmolVLA policy in closed-loop MuJoCo placement episodes."""
 
 import argparse
 from collections import Counter
@@ -15,7 +15,7 @@ from lerobot.configs.policies import PreTrainedConfig
 from lerobot.policies.act.modeling_act import ACTPolicy
 from lerobot.policies.factory import make_pre_post_processors
 
-from .act_data import STATE, VIEWS
+from .act_data import STATE, VIEWS, placement_task
 from .collect_act import DEFAULT_ROOT
 from .control import CHANNELS, action_frames, finish_frames
 from .demos import HEIGHT, WIDTH, goal_xy, new_run, restore, write_json
@@ -81,21 +81,38 @@ class PlacementPolicy:
     def __init__(self, checkpoint, device):
         device = validate_device(device)
         config = PreTrainedConfig.from_pretrained(checkpoint, local_files_only=True)
-        if config.type != "act" or config.temporal_ensemble_coeff is not None:
-            raise ValueError("Expected a chunked ACT placement checkpoint")
+        self.policy_type = config.type
         expected = {"observation.images." + camera for camera in VIEWS}
-        if set(config.image_features) != expected:
-            raise ValueError(f"Checkpoint cameras differ from {VIEWS}. Train a model on the fixed-camera dataset.")
+        cameras = set(config.image_features)
+        if config.type == "act":
+            if config.temporal_ensemble_coeff is not None:
+                raise ValueError("Expected a chunked ACT placement checkpoint")
+            if cameras != expected:
+                raise ValueError(f"Checkpoint cameras differ from {VIEWS}. Train a model on the fixed-camera dataset.")
+            if any(list(feature.shape) != [3, HEIGHT, WIDTH] for feature in config.image_features.values()):
+                raise ValueError("ACT expects two 640×480 images")
+            # The checkpoint already contains the trained vision encoder.
+            config.pretrained_backbone_weights = None
+            policy_class = ACTPolicy
+        elif config.type == "smolvla":
+            from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
+
+            # The base config may declare camera2. The training dataset supplied
+            # camera1 and camera3 only, and SmolVLA accepts missing image keys.
+            if cameras not in (expected, expected | {"observation.images.camera2"}) or config.empty_cameras:
+                raise ValueError("Expected SmolVLA trained with camera1 and camera3, without camera padding")
+            if config.n_obs_steps != 1 or config.use_peft:
+                raise ValueError("Expected a full SmolVLA checkpoint with one observation per prediction")
+            policy_class = SmolVLAPolicy
+        else:
+            raise ValueError(f"Unsupported placement policy: {config.type}")
         if not 1 <= config.n_action_steps <= config.chunk_size:
-            raise ValueError("ACT n_action_steps must be between 1 and chunk_size")
+            raise ValueError("n_action_steps must be between 1 and chunk_size")
         if (config.robot_state_feature is None or list(config.robot_state_feature.shape) != [len(CHANNELS) + 2]
-                or config.action_feature is None or list(config.action_feature.shape) != [len(CHANNELS)]
-                or any(list(feature.shape) != [3, HEIGHT, WIDTH] for feature in config.image_features.values())):
-            raise ValueError("Expected two 640×480 images, eight state values and six joint targets")
+                or config.action_feature is None or list(config.action_feature.shape) != [len(CHANNELS)]):
+            raise ValueError("Expected eight state values and six joint targets")
         config.device = device
-        # The checkpoint already contains the trained vision encoder.
-        config.pretrained_backbone_weights = None
-        self.policy = ACTPolicy.from_pretrained(checkpoint, config=config, local_files_only=True, strict=True).eval()
+        self.policy = policy_class.from_pretrained(checkpoint, config=config, local_files_only=True, strict=True).eval()
         self.pre, self.post = make_pre_post_processors(
             config, pretrained_path=checkpoint,
             preprocessor_overrides={"device_processor": {"device": device},
@@ -107,6 +124,8 @@ class PlacementPolicy:
         angles = [data.joint("follower_" + channel).qpos[0] for channel in CHANNELS]
         observation = {STATE: torch.tensor([*angles, *goal_xy(target, board_cells(model))],
                                            dtype=torch.float32)}
+        if self.policy_type == "smolvla":
+            observation["task"] = placement_task(target)
         for camera in VIEWS:
             renderer.update_scene(data, camera=camera)
             rgb = torch.from_numpy(renderer.render()).permute(2, 0, 1).float() / 255
@@ -114,7 +133,7 @@ class PlacementPolicy:
         predictions = self.policy.predict_action_chunk(self.pre(observation))
         actions = self.post(predictions[:, :self.policy.config.n_action_steps])[0].cpu().numpy()
         if actions.shape != (self.policy.config.n_action_steps, len(CHANNELS)) or not np.isfinite(actions).all():
-            raise ValueError("Invalid ACT joint targets")
+            raise ValueError(f"Invalid {self.policy_type} joint targets")
         return actions
 
     def rollout(self, model, data, renderer, target, occupied, frames, *, prefix=None, after_tick=None,
@@ -319,7 +338,7 @@ def evaluate(root, checkpoint, split, targets, device, output, teacher_prefix=0,
                 print(f"  guard={grasp_guard}: {detail['failure'] or detail['phase']}, "
                       f"{detail['executed_frames']} frames", flush=True)
         counts = dict(Counter(r["status"] for r in results))
-        report = {"checkpoint": str(checkpoint), "device": device, "split": split,
+        report = {"checkpoint": str(checkpoint), "policy_type": policy.policy_type, "device": device, "split": split,
                   "success_criterion": "target_cell", "grasp_guard_mode": grasp_guard, "episodes": len(results),
                   "successes": sum(r["success"] for r in results), "outcomes": counts, "results": results}
         if prompt_target:
@@ -328,7 +347,7 @@ def evaluate(root, checkpoint, split, targets, device, output, teacher_prefix=0,
         if shuffle_seed is not None:
             report["shuffle_seed"] = shuffle_seed
         if grasp_guard != "off":
-            report["mode"] = "act_observed" if grasp_guard == "observe" else "grasp_guarded"
+            report["mode"] = f"{policy.policy_type}_observed" if grasp_guard == "observe" else "grasp_guarded"
         if teacher_prefix:
             report.update(mode="teacher_assisted", teacher_frames=teacher_prefix)
         write_json(staging / "result.json", report)
@@ -347,9 +366,9 @@ def main(argv=None):
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
     parser.add_argument("--dataset", type=Path, help="Exported dataset directory (default: ROOT/lerobot)")
-    parser.add_argument("--watch", action="store_true", help="Watch ACT control in the MuJoCo viewer (macOS: mjpython)")
+    parser.add_argument("--watch", action="store_true", help="Watch policy control in the MuJoCo viewer (macOS: mjpython)")
     parser.add_argument("--device", choices=("cpu", "cuda", "mps"), default="cpu",
-                        help="ACT inference device: cpu, NVIDIA cuda, or Apple Silicon mps (default: cpu)")
+                        help="Inference device: cpu, NVIDIA cuda, or Apple Silicon mps (default: cpu)")
     parser.add_argument("--grasp-guard", choices=("off", "observe", "stop", "retry"), default="off",
                         help="Simulation grasp supervisor: off, observe, stop, or retry once from the current pose after an empty grasp")
     parser.add_argument("--teacher-prefix", type=int, default=0, metavar="FRAMES",

@@ -36,7 +36,7 @@ Mac에서는 다음 명령을 사용합니다.
 mjpython -m sim.play --interactive
 ```
 
-대국에서 ACT 로봇팔을 선택하면 그리퍼 명령 각도와 실제 위치·속도로 빈 그립을 확인합니다. 빈 그립이면 그 자리에서 새 관측으로 한 번 더 시도합니다. 재시도도 실패하면 같은 차례에서 **다시 착수**를 누를 수 있습니다.
+대국에서 ACT 또는 SmolVLA 로봇팔을 선택하면 그리퍼 명령 각도와 실제 위치·속도로 빈 그립을 확인합니다. 빈 그립이면 그 자리에서 새 관측으로 한 번 더 시도합니다. 재시도도 실패하면 같은 차례에서 **다시 착수**를 누를 수 있습니다.
 
 Mac에서는 Tk 입력판을 별도 프로세스에서 실행해 `mjpython`의 Cocoa UI 스레드와 충돌하지 않도록 합니다. 두 창의 착수와 상태는 자동으로 동기화되며, 창을 닫으면 입력판 프로세스도 종료합니다.
 
@@ -58,9 +58,11 @@ models/
 | 목록 | 선택 항목과 입력 |
 | --- | --- |
 | 삼목 착수 | 기본 강화학습 모델, 규칙 기반 제어, 아래 학습기로 저장한 `*.ttt.json` |
-| 로봇팔 | IK 또는 LeRobot ACT의 `pretrained_model` 폴더 전체. ACT는 `camera1`·`camera3` 영상(640×480), 관절 6개와 목표 좌표 2개를 입력받아 관절 목표 6개를 출력합니다. |
+| 로봇팔 | IK 또는 ACT·SmolVLA의 `pretrained_model` 폴더 전체. 학습 모델은 `camera1`·`camera3` 영상(640×480), 관절 6개와 목표 좌표 2개를 입력받아 관절 목표 6개를 출력합니다. |
 
 ACT를 쓸 때는 저장소 루트에서 `python -m pip install "./sim[act]"`로 의존성을 설치합니다. 폴더명은 모델 목록에 표시되므로 B2 전용처럼 학습 범위가 좁은 모델은 이름에 목표 칸을 포함하면 식별하기 쉽습니다. `--model-dir 경로`로 시작 폴더를, `--device cuda` 또는 `--device mps`로 ACT 추론 장치를 지정할 수 있습니다. 기본 장치는 CPU입니다.
+
+SmolVLA로 대국할 때는 `--arm-model`에 압축을 푼 `pretrained_model` 폴더를 지정하세요. `--model-dir`에 같은 폴더를 지정하면 로봇팔 목록에서 이 모델을 바로 찾을 수 있습니다. 대국 AI가 칸을 고르면 로봇팔에 해당 칸의 좌표와 착수 지시문이 전달됩니다.
 
 이 브랜치에는 9칸용 `9cells-ACT-100000`과 중앙 칸용 `B2-ACT-4000`의 추론 체크포인트가 포함되어 있습니다. 새 작업 폴더에서는 Git LFS로 두 모델의 가중치와 정규화 통계를 받은 뒤 대국을 실행합니다. 아래 실행 명령은 9칸용 로봇팔과 기본 삼목 모델을 미리 선택합니다.
 
@@ -252,6 +254,8 @@ Apple Silicon Mac에서 학습할 때는 위 명령 끝에 `--policy.device=mps`
 기기에 맞게 배치·스텝 수를 조정할 수 있습니다. `outputs/mujoco/act_prep_tictactoe/torch_cache`에 인코더 캐시를 별도로 준비했다면 `check`가 자동으로 찾습니다. 학습에서도 같은 캐시를 재사용하려면 PowerShell에서는 `$env:TORCH_HOME = "$PWD/outputs/mujoco/act_prep_tictactoe/torch_cache"`, Mac에서는 `export TORCH_HOME="$PWD/outputs/mujoco/act_prep_tictactoe/torch_cache"`를 설정합니다. 별도 캐시가 없으면 torchvision 기본 캐시를 사용하며 처음에는 ImageNet 가중치를 다운로드합니다.
 
 ### 학습한 체크포인트로 착수 평가
+
+`sim.act_rollout`은 ACT와 SmolVLA 체크포인트를 평가합니다. SmolVLA 환경에 필요한 의존성은 저장소 루트에서 `python -m pip install "./sim[smolvla]"`로 설치할 수 있습니다. 처음 실행할 때 체크포인트가 지정한 SmolVLM 백본 파일을 Hugging Face에서 가져올 수 있어야 합니다. 고정 카메라 두 대로 학습한 SmolVLA에는 `camera1`·`camera3` 영상, 8차원 상태, `Place the white cube in B2.` 형식의 지시문을 전달합니다. 평가 명령에서 체크포인트 경로만 SmolVLA의 `pretrained_model` 폴더로 바꾸면 같은 초기 장면을 사용할 수 있습니다.
 
 학습 서버에서 시험 장면을 가져올 수 없다면, 별도의 초기 장면을 칸당 5개씩 생성해 평가할 수 있습니다. 생성기는 시범 영상이나 교사 행동 없이 MuJoCo 초기 상태와 평가 목록만 저장합니다. 기본 실행 시간은 시도당 15초이며 `--frames`로 바꿀 수 있습니다.
 

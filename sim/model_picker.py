@@ -1,4 +1,4 @@
-"""Discover local board and ACT checkpoints and select a pair in the board window."""
+"""Discover local board and robot policy checkpoints and select a pair in the board window."""
 
 import json
 import os
@@ -28,17 +28,27 @@ def discover_models(root):
             config = json.loads((folder / "config.json").read_text(encoding="utf-8"))
             inputs = config["input_features"]
             cameras = {key for key in inputs if key.startswith("observation.images.")}
-            compatible = (config["type"] == "act" and config.get("temporal_ensemble_coeff") is None
-                          and cameras == {"observation.images." + name for name in CAMERAS}
-                          and all(inputs[name]["shape"] == [3, 480, 640] for name in cameras)
-                          and inputs["observation.state"]["shape"] == [8]
+            expected = {"observation.images." + name for name in CAMERAS}
+            policy_type = config["type"]
+            if policy_type == "act":
+                valid_policy = (config.get("temporal_ensemble_coeff") is None and cameras == expected
+                                and all(inputs[name]["shape"] == [3, 480, 640] for name in cameras))
+                policy_label = "ACT"
+            elif policy_type == "smolvla":
+                valid_policy = (cameras in (expected, expected | {"observation.images.camera2"})
+                                and config.get("empty_cameras", 0) == 0 and config.get("n_obs_steps", 1) == 1
+                                and not config.get("use_peft"))
+                policy_label = "SmolVLA"
+            else:
+                valid_policy = False
+            compatible = (valid_policy and inputs["observation.state"]["shape"] == [8]
                           and config["output_features"]["action"]["shape"] == [6]
                           and {"policy_preprocessor.json", "policy_postprocessor.json"}.issubset(files))
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             compatible = False
         if compatible:
             label = folder.relative_to(root).as_posix() if folder != root else folder.name
-            arms["ACT · " + label] = folder.resolve()
+            arms[f"{policy_label} · {label}"] = folder.resolve()
         else:
             excluded += 1
     return boards, arms, excluded

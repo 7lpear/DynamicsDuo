@@ -45,6 +45,10 @@ def video_stats(path, n, stats=True):
         return summary
 
 
+def placement_task(target):
+    return f"Place the white cube in {target}."
+
+
 def feature_spec():
     features = {STATE: {"dtype": "float32", "shape": (8,), "names": [*CHANNELS, "goal_col", "goal_row"]},
                 "action": {"dtype": "float32", "shape": (6,), "names": list(CHANNELS)}}
@@ -103,7 +107,7 @@ def export_split(source, output, rows):
             ep = scene_path(source, row) / target
             scene = json.loads((ep.parent / "scene.json").read_text())
             goal = goal_xy(target, recorded_cells(scene))
-            task = f"Place the white cube in {target}."
+            task = placement_task(target)
             n = row["frames"]
             meta.save_episode_tasks([task])
             with np.load(ep / "trajectory.npz", allow_pickle=False) as tr:

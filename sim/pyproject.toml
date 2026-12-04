@@ -12,6 +12,7 @@ dynamic = ["dependencies"]
 
 [project.optional-dependencies]
 act = ["lerobot[training]==0.7.0"]
+smolvla = ["lerobot[smolvla,training]==0.7.0"]
 
 [tool.setuptools]
 packages = ["sim"]

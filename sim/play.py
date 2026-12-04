@@ -40,7 +40,7 @@ class Match:
                     import torch
                     from .act_rollout import PlacementPolicy
                 except ImportError as error:
-                    raise ValueError(f'ACT 실행 환경이 필요합니다. python -m pip install "./sim[act]" ({error})') from error
+                    raise ValueError(f'로봇팔 모델 실행 환경이 필요합니다. python -m pip install "./sim[act]" ({error})') from error
                 if self.device == "cpu":
                     torch.set_num_threads(min(4, torch.get_num_threads()))
                 arm = PlacementPolicy(arm_model, self.device)
@@ -178,8 +178,8 @@ def main(argv=None):
     parser.add_argument("--watch", action="store_true", help="Keep the simulation window open")
     parser.add_argument("--model-dir", type=Path, default=Path("models"), help="Folder to scan in the model picker")
     parser.add_argument("--board-model", type=Path, default=BUNDLED_BOARD, help="3x3 *.ttt.json checkpoint")
-    parser.add_argument("--arm-model", type=Path, help="Local ACT pretrained model directory (default: IK)")
-    parser.add_argument("--device", choices=("cpu", "cuda", "mps"), default="cpu", help="ACT inference device")
+    parser.add_argument("--arm-model", type=Path, help="Local ACT or SmolVLA pretrained model directory (default: IK)")
+    parser.add_argument("--device", choices=("cpu", "cuda", "mps"), default="cpu", help="Policy inference device")
     parser.add_argument("--image", type=Path, help="Write the last robot turn's camera1 image")
     args = parser.parse_args(argv)
     if args.board_panel and not args.interactive:
