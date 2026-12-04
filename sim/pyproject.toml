@@ -26,6 +26,7 @@ sim = [
     "ACT_BASELINE.md",
     "README.md",
     "layout.json",
+    "layout_no_tray.json",
     "docs/desk_600x400x250/*.png",
     "assets/selfplay.ttt.json",
     "assets/workcell/*.stl",

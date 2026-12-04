@@ -1,0 +1,105 @@
+{
+  "workcell": "printed_150_white_desk_600x400x250_no_tray",
+  "board": {
+    "width_mm": 150,
+    "thickness_mm": 10,
+    "count": 3,
+    "pitch_mm": 50,
+    "pocket_diameter_mm": 27,
+    "pocket_floor_diameter_mm": 23,
+    "pocket_depth_mm": 7,
+    "mesh": "board_150.stl"
+  },
+  "stone": {
+    "edge_mm": 12,
+    "mass_g": 1.5,
+    "mesh": "stone_12.stl",
+    "supply_xy_mm": [
+      -6,
+      143
+    ]
+  },
+  "table": {
+    "x_limits_mm": [
+      -248,
+      352
+    ],
+    "y_limits_mm": [
+      -186,
+      214
+    ],
+    "height_mm": 250,
+    "thickness_mm": 20,
+    "rgba": [
+      0.93,
+      0.93,
+      0.92,
+      1
+    ],
+    "leg_rgba": [
+      0.93,
+      0.93,
+      0.92,
+      1
+    ]
+  },
+  "follower": {
+    "base_mm": [
+      -245,
+      -35,
+      -30.08
+    ],
+    "yaw_deg": 90,
+    "home_deg": [
+      0,
+      -75,
+      89,
+      -11,
+      0,
+      0
+    ],
+    "plastic_rgba": [
+      0.92,
+      0.92,
+      0.9,
+      1
+    ]
+  },
+  "stand_mesh": "c920e_adhesive_stand_228mm.stl",
+  "cameras": [
+    {
+      "camera": "camera1",
+      "device": "C920e",
+      "base_mm": [
+        270,
+        -112,
+        0
+      ],
+      "yaw_deg": 156,
+      "lens_local_mm": [
+        54.2,
+        0,
+        243
+      ],
+      "tilt_down_deg": 40,
+      "fovy_deg": 43.3
+    },
+    {
+      "camera": "camera3",
+      "device": "INNO2",
+      "base_mm": [
+        277,
+        138,
+        0
+      ],
+      "yaw_deg": -162,
+      "lens_local_mm": [
+        43,
+        0,
+        237
+      ],
+      "tilt_down_deg": 38,
+      "fovy_deg": 40.7
+    }
+  ]
+}

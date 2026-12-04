@@ -17,7 +17,7 @@ import numpy as np
 
 from .control import CHANNELS, FPS, RecoveryTeacher, SampledTeacher, run_actions
 from .game import BOARD_SIZE, CELLS, COLUMNS, Game, cells_for
-from .scene import CAMERAS, DEFAULT_WORKCELL, board_cells, load_scene
+from .scene import CAMERAS, DEFAULT_LAYOUT, DEFAULT_WORKCELL, board_cells, load_scene
 from .scoring import PlacementJudge
 
 
@@ -58,12 +58,16 @@ def new_run(destination):
             shutil.rmtree(run)
 
 
-def initial_scene(run, occupied, *, seed=0, supply_mm=0., yaw_deg=0., arm_deg=0., recovery=None):
+def initial_scene(run, occupied, *, seed=0, supply_mm=0., yaw_deg=0., arm_deg=0., recovery=None,
+                  layout=DEFAULT_LAYOUT):
     if seed < 0 or not all(np.isfinite(x) and x >= 0 for x in (supply_mm, yaw_deg, arm_deg)):
         raise ValueError("Use a nonnegative seed and finite, nonnegative jitter limits.")
     if recovery not in (None, "offset", "displaced"):
         raise ValueError(f"Unknown recovery condition: {recovery}")
-    model, data = load_scene(occupied=occupied, stone_color="white")
+    workcell = DEFAULT_WORKCELL if layout == DEFAULT_LAYOUT else json.loads(
+        layout.read_text(encoding="utf-8")
+    )["workcell"]
+    model, data = load_scene(layout=layout, occupied=occupied, stone_color="white")
     rng = np.random.default_rng(seed)
     xy_offset = rng.uniform(-supply_mm, supply_mm, 2)
     yaw = np.deg2rad(rng.uniform(-yaw_deg, yaw_deg))
@@ -111,7 +115,7 @@ def initial_scene(run, occupied, *, seed=0, supply_mm=0., yaw_deg=0., arm_deg=0.
         "supply_pose_xyz_m_quat_wxyz": cube_pose.tolist(),
         "initial_joint_rad": [float(data.joint("follower_" + n).qpos[0]) for n in CHANNELS],
         "occupied": occupied, "cameras": list(CAMERAS), "image_size_wh": [WIDTH, HEIGHT],
-        "board_size": BOARD_SIZE, "workcell": DEFAULT_WORKCELL,
+        "board_size": BOARD_SIZE, "workcell": workcell,
         "goal_axes": [f"column A=-1 through {COLUMNS[-1]}=+1", f"row 1=-1 through {BOARD_SIZE}=+1"],
     })
     return model, state

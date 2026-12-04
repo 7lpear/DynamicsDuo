@@ -226,6 +226,13 @@ python -m sim.act_data check
 
 기본 결과 경로는 `outputs/mujoco/act_prep_tictactoe`입니다. 8×8 실험 결과는 기존 경로에 보관합니다. `pilot`은 두 가지 공급 자세에서 아홉 칸을 각각 시험합니다. `full`은 칸마다 기본 학습 시범 50개, 복구 시범 20개, 시험 시범 10개를 수집합니다. 전체는 학습 630개와 시험 90개로 성공 시범 720개입니다. 복구 시범은 각 칸에 빈 판으로 두 종류를 10개씩 수집합니다. 기본 시범의 조건은 빈 판, 목표에서 두 칸 떨어진 곳에 돌이 있는 판, 목표 옆에 돌이 있는 판입니다. 중앙 칸은 모든 칸과 인접하므로 두 칸 떨어진 돌을 사용하는 조건에도 빈 판을 씁니다.
 
+트레이 없이 수집하려면 [트레이 없는 배치](layout_no_tray.json)를 사용합니다. 흰 큐브는 기존 트레이 중심과 같은 수평 위치의 테이블 위에 놓입니다. 기본 트레이 시연과 구분하기 위해 새 출력 경로를 지정합니다.
+
+```bash
+python -m sim.collect_act full --layout sim/layout_no_tray.json --root outputs/mujoco/act_prep_no_tray
+python -m sim.act_data export --source outputs/mujoco/act_prep_no_tray/full_50_20 --dataset outputs/mujoco/act_prep_no_tray/lerobot
+```
+
 전체 9칸 수집에서는 공급함을 고정합니다. 돌 위치는 X·Y 각 ±5 mm, 돌의 수직축 회전은 ±5°, 팔 다섯 관절은 최대 ±2° 범위에서 바뀝니다. 복구 시범에서 돌이 옮겨지는 조건은 돌만 7~11 mm 더 이동합니다. 각 장면의 `condition.json`에는 목표와 시드, `scene.json`에는 실제 적용한 공급 자세와 관절값이 있습니다. 개별 녹화에도 예를 들어 `--seed 42 --supply-mm 3 --yaw-deg 5 --arm-deg 2`를 지정할 수 있습니다. 수집 명령을 다시 실행하면 완성된 에피소드를 재사용합니다. 실패 시범은 원인과 함께 원본에 남기고 같은 분할에서 보충합니다. 처음 세 번의 보충 시도에는 같은 돌 배치를 쓰고, 계속 실패하면 같은 난이도 조건에서 돌 배치도 다시 뽑습니다.
 
 `full_50_20/manifest.json`은 목표·초기 장면·재생 판정·성공 여부를 보관합니다. 원본 폴더에는 두 고정 카메라 영상과 30 Hz 관절 기록이 남습니다. `lerobot/train`과 `lerobot/test`는 각각 독립적인 LeRobot v3 데이터셋입니다. 각 폴더의 `sources.json`이 데이터셋 에피소드 번호를 원본 폴더 및 시드와 연결합니다.
