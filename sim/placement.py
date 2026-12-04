@@ -18,8 +18,10 @@ class Placer:
         self.limits = model.jnt_range[joints].T
         self.motors = [model.actuator(name).id for name in [*names, "follower_gripper"]]
         self.ik = mujoco.MjData(model)
-        self.stocked_supply = any(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, name) >= 0
-                                  for name in ("supply_area", "supply_tray"))
+        self.marked_supply = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "supply_area") >= 0
+        self.stocked_supply = self.marked_supply or (
+            mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "supply_tray") >= 0
+        )
         self.pick_tip_height = .008 if self.stocked_supply else .006
         for name in ("supply_pick_tip_height", "tray_pick_tip_height"):
             if mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_NUMERIC, name) >= 0:
@@ -100,9 +102,18 @@ class Placer:
         if lifted:
             # Finish the lateral transfer above the board, then lower enough to
             # drop the cube vertically while keeping the jaw above its neighbors.
-            for z in (.050, .050, .035, .024 if self.stocked_supply else .029):
-                for _ in range(5):
-                    delta = goal[:2] - d.geom(stone).xpos[:2]
+            release_height = .024 if self.stocked_supply else .029
+            cube = d.geom(stone)
+            half_size = self.model.geom(stone).size
+            for height in (.050, .050, .035, release_height):
+                z = height
+                for correction in range(5):
+                    if self.marked_supply and height == release_height and correction >= 2:
+                        # Align at the nominal height before using the tilted cube's lowest corner.
+                        half_height = np.abs(cube.xmat.reshape(3, 3)[2]) @ half_size
+                        clearance = cube.xpos[2] - half_height - goal[2]
+                        z = np.clip(z + .8 * (.0015 - clearance), .019, .026)
+                    delta = goal[:2] - cube.xpos[:2]
                     xy += delta * min(.8, .035 / max(.001, np.linalg.norm(delta)))
                     yield from self.move(self.pose(xy, z), CLOSED, 125)
             # Release with a small opening so the jaw clears adjacent cubes.
