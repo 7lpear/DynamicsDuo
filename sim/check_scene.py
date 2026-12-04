@@ -64,8 +64,6 @@ class SceneChecks(unittest.TestCase):
         m = self.model
         surfaces = [m.geom("table"), m.geom("board"), m.geom("stone_print")]
         surfaces.extend(m.geom(f"table_leg_{i}_{j}") for i, j in product(range(2), repeat=2))
-        for n in range(1, 6):
-            np.testing.assert_allclose(m.geom(f"stock_black_{n}_print").rgba, [.07, .07, .075, 1])
         for name in CAMERAS:
             stand = m.body(name + "_stand")
             surfaces.append(m.geom(stand.geomadr.item()))
@@ -122,7 +120,7 @@ class SceneChecks(unittest.TestCase):
         m, d = self.model, self.data
         stones = [m.body(i).name for i in range(m.nbody)
                   if m.body(i).name == "stone" or m.body(i).name.startswith("stock_")]
-        self.assertCountEqual(stones, ["stone", *(f"stock_black_{n}" for n in range(1, 6))])
+        self.assertEqual(stones, ["stone"])
         points = list(product([-.075, .075], [-.075, .075], [0, .010]))
         area = d.body("supply_area")
         for x, y in product([-.009, .009], repeat=2):

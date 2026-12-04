@@ -97,7 +97,7 @@ python -m sim.play --moves B2 --target C3
 
 MuJoCo 뷰어의 **Rendering → Camera**에서 자유 시점과 두 고정 카메라를 선택할 수 있습니다. 자유 시점은 드래그로 회전하고 마우스 휠로 확대합니다. 기존 명령 `python -m sim.play --interactive --watch`도 같은 공식 뷰어를 엽니다. 한 수 실행에 `--watch`를 붙이면 결과를 본 뒤 창을 직접 닫을 수 있습니다.
 
-사람은 흑돌, 로봇은 백돌을 씁니다. 판 옆에는 사람용 흑돌 다섯 개를, 검은 사각 테두리 안에는 로봇용 백돌 한 개를 놓고 시작합니다. 사람이 착수하면 흑돌 하나가 해당 홈으로 이동합니다. 로봇이 백돌을 집어 홈에 놓으면 진행 중인 대국에 쓸 다음 백돌을 같은 자리에 보충합니다. 실패한 착수를 재시도하면 그 차례의 시작 상태가 복원됩니다. ACT를 선택하면 매 착수마다 정책을 초기화하고 현재 장면의 영상과 관절값으로 최대 331개의 30 Hz 명령을 실행합니다.
+사람은 흑돌, 로봇은 백돌을 씁니다. 검은 사각 테두리 안에 로봇용 백돌 한 개를 놓고 시작합니다. 사람이 착수하면 해당 홈에 흑돌이 놓입니다. 로봇이 백돌을 집어 홈에 놓으면 진행 중인 대국에 쓸 다음 백돌을 같은 자리에 보충합니다. 실패한 착수를 재시도하면 그 차례의 시작 상태가 복원됩니다. ACT를 선택하면 매 착수마다 정책을 초기화하고 현재 장면의 영상과 관절값으로 최대 331개의 30 Hz 명령을 실행합니다.
 
 ## 조작 시범 녹화와 재생
 
@@ -226,12 +226,7 @@ python -m sim.act_data check
 
 기본 결과 경로는 `outputs/mujoco/act_prep_tictactoe`입니다. 8×8 실험 결과는 기존 경로에 보관합니다. `pilot`은 두 가지 공급 자세에서 아홉 칸을 각각 시험합니다. `full`은 칸마다 기본 학습 시범 50개, 복구 시범 20개, 시험 시범 10개를 수집합니다. 전체는 학습 630개와 시험 90개로 성공 시범 720개입니다. 복구 시범은 각 칸에 빈 판으로 두 종류를 10개씩 수집합니다. 기본 시범의 조건은 빈 판, 목표에서 두 칸 떨어진 곳에 돌이 있는 판, 목표 옆에 돌이 있는 판입니다. 중앙 칸은 모든 칸과 인접하므로 두 칸 떨어진 돌을 사용하는 조건에도 빈 판을 씁니다.
 
-기본 시연은 흰색 책상과 C920e 두 대를 사용합니다. 팀의 장변 배치로 학습 데이터를 수집하려면 `--layout sim/layout_no_tray.json`을 지정하세요. 이 배치는 팔로워를 600 mm 긴 변의 중앙에 두고 맞은편 C920e를 69° 아래로 기울입니다. 짧은 변 쪽 INNO2는 검은 사각형의 흰 큐브와 그리퍼를 촬영합니다. 흰색 트레이를 쓰던 배치도 `--layout sim/layout_single_tray.json`으로 불러올 수 있습니다. 각 배치의 녹화는 별도 출력 경로에 저장하세요.
-
-```bash
-python -m sim.collect_act full --layout sim/layout_no_tray.json --root outputs/mujoco/act_prep_no_tray
-python -m sim.act_data export --source outputs/mujoco/act_prep_no_tray/full_50_20 --dataset outputs/mujoco/act_prep_no_tray/lerobot
-```
+기본 시연은 흰색 책상과 C920e 두 대를 사용합니다. 흰색 트레이를 쓰던 배치는 `--layout sim/layout_single_tray.json`으로 불러올 수 있습니다. 배치별 녹화는 별도 출력 경로에 저장하세요.
 
 전체 9칸 수집의 변동 범위는 돌 위치의 X·Y 각 ±5 mm, 수직축 회전 ±5°, 팔 다섯 관절 각 최대 ±2°입니다. 기본 C920e 두 대 배치에서는 돌의 모서리까지 검은 테두리 안에 들어오도록 실제 변위를 제한합니다. 각 장면의 `condition.json`에는 목표와 시드, `scene.json`에는 실제 적용한 공급 자세와 관절값이 있습니다. 개별 녹화에도 예를 들어 `--seed 42 --supply-mm 3 --yaw-deg 5 --arm-deg 2`를 지정할 수 있습니다. 수집 명령을 다시 실행하면 완성된 에피소드를 재사용합니다. 실패 시범은 원인과 함께 원본에 남기고 같은 분할에서 보충합니다. 처음 세 번의 보충 시도에는 같은 돌 배치를 쓰고, 계속 실패하면 같은 난이도 조건에서 돌 배치도 다시 뽑습니다.
 
@@ -319,7 +314,7 @@ python -m unittest sim.check_scene sim.check_play sim.check_demos
 
 ## 치수와 좌표
 
-[실물 설치도](docs/desk_600x400x250/layout.png) · [작업대 전체](docs/desk_600x400x250/overview.png) · [왼쪽 C920e 시야](docs/desk_600x400x250/camera1.png) · [정면 C920e 시야](docs/desk_600x400x250/camera3.png)
+아래 이미지는 판 옆 흑돌 재고를 제거하기 전의 배치입니다. [실물 설치도](docs/desk_600x400x250/layout.png) · [작업대 전체](docs/desk_600x400x250/overview.png) · [왼쪽 C920e 시야](docs/desk_600x400x250/camera1.png) · [정면 C920e 시야](docs/desk_600x400x250/camera3.png)
 
 [B2 착수 중 두 카메라 비교](docs/desk_600x400x250/placement_views.jpg)에서 같은 순간의 영상을 볼 수 있습니다. 집게가 돌을 감싸는 동안에는 왼쪽 영상에서 돌이 잠시 가려질 수 있습니다.
 
@@ -342,11 +337,10 @@ python -m unittest sim.check_scene sim.check_play sim.check_demos
 | SO-101 | 짧은 변 X = 0, 클램프 중심선 Y = 135 | 상판 안쪽으로 뻗음 |
 | 오목판 | 중심 (193, 170) | 변을 책상 변과 평행하게 배치 |
 | 로봇용 공급 구역 | 중심 (221, 48) | 사각형의 변을 책상 변과 평행하게 배치 |
-| 사람용 흑돌 | X = 88, Y = 41·67·93·119·145 | 26 mm 간격으로 배치 |
 | 왼쪽 C920e 거치대 | 밑면 중심 (193, 339) | 왼쪽에서 오른쪽(−Y)으로 촬영 |
 | 정면 C920e 거치대 | 밑면 중심 (539, 138) | 정면에서 팔 쪽(−X)으로 촬영 |
 
-실물에 고정하기 전 두 카메라를 640×480으로 열어 렌즈 기울기와 구도를 미리보기와 맞추세요. 체결부의 조절 범위와 렌즈 화각은 실물에서 확인해야 합니다. 흑돌과 백돌을 사용하는 B2 학습 시범은 `python -m sim.collect_act single --target B2 --root outputs/mujoco/act_black_white_dual_c920e`로 수집합니다. 새 녹화는 `scene.json`의 `workcell` 값으로 식별할 수 있습니다.
+실물에 고정하기 전 두 카메라를 640×480으로 열어 렌즈 기울기와 구도를 미리보기와 맞추세요. 체결부의 조절 범위와 렌즈 화각은 실물에서 확인해야 합니다. 기본 배치의 B2 학습 시범은 `python -m sim.collect_act single --target B2 --root outputs/mujoco/act_dual_c920e`로 수집합니다. 새 녹화는 `scene.json`의 `workcell` 값으로 식별할 수 있습니다.
 
 배치와 화각은 [layout.json](layout.json)에서 변경할 수 있습니다. 위치는 mm, 각도는 도 단위입니다. 각 카메라의 `base_mm`는 세계 좌표이며 `lens_local_mm`는 거치대 밑면 중심 기준 좌표입니다. 거치대의 로컬 +X는 촬영 방향입니다. 팔의 출력 부품 색은 `follower.plastic_rgba`로 변경합니다. 다른 배치 파일은 `python -m sim --layout 파일경로`로 엽니다.
 

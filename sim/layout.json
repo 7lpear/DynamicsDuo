@@ -1,11 +1,10 @@
 {
-  "workcell": "printed_150_single_pickup_black_white_dual_c920e",
+  "workcell": "printed_150_single_pickup_dual_c920e",
   "board": {"width_mm": 150, "thickness_mm": 10, "count": 3, "pitch_mm": 50, "pocket_diameter_mm": 27, "pocket_floor_diameter_mm": 23, "pocket_depth_mm": 7, "mesh": "board_150.stl", "rgba": [0.93, 0.93, 0.93, 1]},
   "stone": {"edge_mm": 12, "mass_g": 1.5, "mesh": "stone_12.stl"},
   "supply_area": {"size_mm": [18, 18], "line_width_mm": 1.5, "center_mm": [28, -122, 0],
                   "yaw_deg": 0, "pickup_tip_height_mm": 17,
                   "slots_xy_mm": [[0, 0]]},
-  "hand_stock_xy_mm": [[-105, -129], [-105, -103], [-105, -77], [-105, -51], [-105, -25]],
   "table": {"x_limits_mm": [-193, 407], "y_limits_mm": [-170, 230], "height_mm": 250,
             "thickness_mm": 20, "rgba": [0.84, 0.84, 0.84, 1], "leg_rgba": [0.84, 0.84, 0.84, 1]},
   "follower": {"base_mm": [-190, -35, -30.08], "yaw_deg": 90, "home_deg": [-48, -97, 87, 62, 40, 0], "plastic_rgba": [0.92, 0.92, 0.90, 1]},
