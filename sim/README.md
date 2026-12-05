@@ -228,6 +228,13 @@ python -m sim.act_data check
 
 기본 시연은 흰색 책상과 C920e 두 대를 사용합니다. 흰색 트레이를 쓰던 배치는 `--layout sim/layout_single_tray.json`으로 불러올 수 있습니다. 배치별 녹화는 별도 출력 경로에 저장하세요.
 
+[긴 변 중앙 배치](layout_long_edge_dual_c920e.json)는 600 mm 변 가운데에 팔을 두고 정면과 옆에 C920e를 한 대씩 둡니다. 큐브는 트레이 없이 검은 사각 표시 위에 놓습니다.
+
+```bash
+python -m sim --layout sim/layout_long_edge_dual_c920e.json
+python -m sim.collect_act full --layout sim/layout_long_edge_dual_c920e.json --root outputs/mujoco/act_long_edge_dual_c920e
+```
+
 전체 9칸 수집의 변동 범위는 돌 위치의 X·Y 각 ±5 mm, 수직축 회전 ±5°, 팔 다섯 관절 각 최대 ±2°입니다. 기본 C920e 두 대 배치에서는 돌의 모서리까지 검은 테두리 안에 들어오도록 실제 변위를 제한합니다. 각 장면의 `condition.json`에는 목표와 시드, `scene.json`에는 실제 적용한 공급 자세와 관절값이 있습니다. 개별 녹화에도 예를 들어 `--seed 42 --supply-mm 3 --yaw-deg 5 --arm-deg 2`를 지정할 수 있습니다. 수집 명령을 다시 실행하면 완성된 에피소드를 재사용합니다. 실패 시범은 원인과 함께 원본에 남기고 같은 분할에서 보충합니다. 처음 세 번의 보충 시도에는 같은 돌 배치를 쓰고, 계속 실패하면 같은 난이도 조건에서 돌 배치도 다시 뽑습니다.
 
 `full_50_20/manifest.json`은 목표·초기 장면·재생 판정·성공 여부를 보관합니다. 원본 폴더에는 두 고정 카메라 영상과 30 Hz 관절 기록이 남습니다. `lerobot/train`과 `lerobot/test`는 각각 독립적인 LeRobot v3 데이터셋입니다. 각 폴더의 `sources.json`이 데이터셋 에피소드 번호를 원본 폴더 및 시드와 연결합니다.
