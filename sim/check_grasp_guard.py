@@ -148,12 +148,12 @@ class GraspGuardChecks(unittest.TestCase):
         np.testing.assert_array_equal(self.data.ctrl, self.data.qpos)
 
 
-    def test_game_retries_empty_grasp_once_using_the_active_stone(self):
+    def test_game_caps_empty_grasp_retries_at_three_using_the_active_stone(self):
         policy = PlacementPolicy.__new__(PlacementPolicy)
         policy.policy = Mock()
         closed = np.tile(self.close, (30, 1))
         reopen_then_close = np.vstack((np.array([0., 0., 0., 0., 0., .35]), closed[:-1]))
-        policy.commands = Mock(side_effect=[closed, reopen_then_close])
+        policy.commands = Mock(side_effect=[closed, reopen_then_close, reopen_then_close, reopen_then_close])
         seen = []
 
         def advance(model, data, target, occupied, actions, *, criterion, stone):
@@ -169,12 +169,15 @@ class GraspGuardChecks(unittest.TestCase):
                 patch("sim.act_rollout.action_frames", side_effect=advance):
             stream = policy.placement_frames(self.model, self.data, "B2", {}, "at_B2")
             result = finish_frames(stream)
-        self.assertEqual(seen, ["at_B2", "at_B2"])
-        self.assertEqual(policy.commands.call_count, 2)
+        self.assertEqual(seen, ["at_B2"] * 4)
+        self.assertEqual(policy.commands.call_count, 4)
         self.assertEqual(result["status"], "grasp_guard_stopped")
-        self.assertEqual(result["grasp_guard"]["retries"], 1)
+        self.assertEqual(result["grasp_guard"]["retries"], 3)
         self.assertEqual(result["grasp_guard"]["first_attempt"]["failure"], "empty_grasp")
+        self.assertEqual([attempt["failure"] for attempt in result["grasp_guard"]["intermediate_attempts"]],
+                         ["empty_grasp", "empty_grasp"])
         self.assertNotIn("_guard_samples", result)
+        self.assertNotIn("_previous_guard_samples", result)
 
 
 if __name__ == "__main__":

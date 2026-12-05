@@ -75,14 +75,16 @@ class ACTRuntimeChecks(unittest.TestCase):
                 patch("sim.act_rollout.evaluate") as evaluate:
             main(["checkpoint", "--device", "mps", "--targets", "B2", "--out", "result"])
         evaluate.assert_called_once_with(DEFAULT_ROOT, Path("checkpoint"), "validation", ["B2"],
-                                         "mps", Path("result"), 0, dataset=None, watch=False)
+                                         "mps", Path("result"), 0, dataset=None, watch=False,
+                                         grasp_guard="off", shuffle_seed=None, prompt_target=False)
 
     def test_cli_watch_uses_test_split_and_selected_dataset(self):
         with patch("sim.act_rollout.evaluate") as evaluate:
             main(["checkpoint", "--split", "test", "--watch", "--targets", "B2",
-                  "--dataset", "lerobot_B2", "--out", "result"])
+                  "--dataset", "lerobot_B2", "--grasp-guard", "retry", "--out", "result"])
         evaluate.assert_called_once_with(DEFAULT_ROOT, Path("checkpoint"), "test", ["B2"],
-                                         "cpu", Path("result"), 0, dataset=Path("lerobot_B2"), watch=True)
+                                         "cpu", Path("result"), 0, dataset=Path("lerobot_B2"), watch=True,
+                                         grasp_guard="retry", shuffle_seed=None, prompt_target=False)
 
     def test_forward_check_can_reuse_config_after_training_output_exists(self):
         with TemporaryDirectory() as tmp:

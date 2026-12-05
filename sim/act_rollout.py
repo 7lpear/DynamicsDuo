@@ -25,6 +25,7 @@ from .scoring import PlacementJudge
 
 # Length of the 30 Hz pick, transfer, release and retreat training demonstration.
 DEMO_FRAMES = 331
+MAX_GRASP_RETRIES = 3
 
 
 def validate_device(device):
@@ -131,19 +132,28 @@ class PlacementPolicy:
         if prefix is not None:
             raise ValueError("Grasp guard retry cannot use a teacher prefix")
 
-        first = yield from self._attempt_frames(model, data, renderer, target, occupied, frames, stone,
-                                                grasp_guard="stop")
-        first_guard = first["grasp_guard"]
-        first_guard["mode"] = "retry"
-        if first_guard["failure"] != "empty_grasp":
-            first_guard["retries"] = 0
-            return first
-
-        print("  empty grasp: retrying from the current pose", flush=True)
         result = yield from self._attempt_frames(model, data, renderer, target, occupied, frames, stone,
                                                  grasp_guard="stop")
-        result["grasp_guard"].update(mode="retry", retries=1, first_attempt=first_guard)
-        result["_first_guard_samples"] = first["_guard_samples"]
+        previous_attempts = []
+        previous_samples = []
+        for retry in range(1, MAX_GRASP_RETRIES + 1):
+            detail = result["grasp_guard"]
+            if detail["failure"] != "empty_grasp":
+                break
+            detail["mode"] = "retry"
+            previous_attempts.append(detail)
+            previous_samples.append(result["_guard_samples"])
+            print(f"  empty grasp: retry {retry}/{MAX_GRASP_RETRIES} from the current pose", flush=True)
+            result = yield from self._attempt_frames(model, data, renderer, target, occupied, frames, stone,
+                                                     grasp_guard="stop")
+
+        detail = result["grasp_guard"]
+        detail.update(mode="retry", retries=len(previous_attempts))
+        if previous_attempts:
+            detail["first_attempt"] = previous_attempts[0]
+            if len(previous_attempts) > 1:
+                detail["intermediate_attempts"] = previous_attempts[1:]
+            result["_previous_guard_samples"] = previous_samples
         return result
 
     def _attempt_frames(self, model, data, renderer, target, occupied, frames, stone, *,
@@ -206,7 +216,7 @@ class PlacementPolicy:
                                                      DEMO_FRAMES, stone, grasp_guard="retry")
         # The interactive move log needs summaries, not per-tick telemetry.
         result.pop("_guard_samples", None)
-        result.pop("_first_guard_samples", None)
+        result.pop("_previous_guard_samples", None)
         return result
 
 
@@ -304,10 +314,15 @@ def evaluate(root, checkpoint, split, targets, device, output, teacher_prefix=0,
                 trace_name = f"grasp_guard_{len(results) + 1:03d}.json"
                 write_json(staging / trace_name, result.pop("_guard_samples"))
                 result["grasp_guard"]["trace_file"] = trace_name
-                if "_first_guard_samples" in result:
-                    first_trace = f"grasp_guard_{len(results) + 1:03d}_first.json"
-                    write_json(staging / first_trace, result.pop("_first_guard_samples"))
-                    result["grasp_guard"]["first_attempt"]["trace_file"] = first_trace
+                previous_samples = result.pop("_previous_guard_samples", [])
+                if previous_samples:
+                    guard_details = result["grasp_guard"]
+                    attempts = [guard_details["first_attempt"], *guard_details.get("intermediate_attempts", [])]
+                    for index, (attempt, samples) in enumerate(zip(attempts, previous_samples, strict=True)):
+                        suffix = "first" if index == 0 else f"retry_{index}"
+                        previous_trace = f"grasp_guard_{len(results) + 1:03d}_{suffix}.json"
+                        write_json(staging / previous_trace, samples)
+                        attempt["trace_file"] = previous_trace
             result.update(scene=row["scene"], kind=row["kind"],
                           seating=PlacementJudge(model, data).seating_details("stone"))
             if prompt_target:
@@ -351,7 +366,7 @@ def main(argv=None):
     parser.add_argument("--device", choices=("cpu", "cuda", "mps"), default="cpu",
                         help="ACT inference device: cpu, NVIDIA cuda, or Apple Silicon mps (default: cpu)")
     parser.add_argument("--grasp-guard", choices=("off", "observe", "stop", "retry"), default="off",
-                        help="Simulation grasp supervisor: off, observe, stop, or retry once from the current pose after an empty grasp")
+                        help=f"Grasp supervisor: off, observe, stop, or retry up to {MAX_GRASP_RETRIES} times after an empty grasp")
     parser.add_argument("--teacher-prefix", type=int, default=0, metavar="FRAMES",
                         help="Validation diagnostic: replay this many teacher commands before ACT takes over")
     args = parser.parse_args(argv)
