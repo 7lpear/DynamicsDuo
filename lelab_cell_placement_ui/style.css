@@ -1,0 +1,42 @@
+.lelab-cell-link {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 30;
+  padding: .75rem 1rem;
+  border: 1px solid #516860;
+  border-radius: .65rem;
+  background: #172821;
+  color: #ccf2da;
+  font: 600 .9rem system-ui, sans-serif;
+  text-decoration: none;
+}
+
+.cell-page { margin: 0; background: #141824; color: #eef1f7; font: 1rem system-ui, sans-serif; color-scheme: dark; }
+.cell-page * { box-sizing: border-box; }
+.cell-page main { max-width: 60rem; margin: auto; padding: 2rem 1.25rem; }
+.cell-page h1 { margin: 1rem 0 .25rem; font-size: clamp(1.75rem, 5vw, 2.75rem); }
+.cell-page h2 { margin: 0 0 1.1rem; font-size: 1.12rem; }
+.cell-page p { color: #b7c2d5; line-height: 1.55; }
+.cell-page .back { color: #b0e6c5; text-decoration: none; }
+.placement-layout { display: grid; grid-template-columns: 1.1fr 1fr; gap: 1rem; margin-top: 1.5rem; }
+.cell-page .card { padding: 1.3rem; border: 1px solid #343d50; border-radius: .85rem; background: #1b2030; }
+.cell-page fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: .85rem; }
+.cell-page label { display: grid; gap: .35rem; font-size: .92rem; }
+.cell-page label.checkbox { display: flex; gap: .55rem; align-items: center; }
+.cell-page .number-options { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
+.cell-page select, .cell-page input[type=number] { width: 100%; }
+.cell-page select, .cell-page input[type=number], .cell-page button {
+  border: 1px solid #465169; border-radius: .5rem; padding: .65rem; font: inherit; color: inherit; background: #242b3b;
+}
+.cell-page button { cursor: pointer; font-weight: 650; }
+.cell-page button:disabled { cursor: default; opacity: .48; }
+.cell-page button:focus-visible, .cell-page select:focus-visible, .cell-page a:focus-visible { outline: 2px solid #96e5b1; outline-offset: 3px; }
+.cell-page #open { background: #254c38; border-color: #45775a; width: 100%; }
+.cell-page #stop { background: #512c37; border-color: #925264; width: 100%; }
+.cell-page .board { display: grid; grid-template-columns: repeat(3, 1fr); gap: .55rem; }
+.cell-page .board button { min-height: 4rem; font-size: 1.15rem; }
+.cell-page .board button:hover:not(:disabled), .cell-page .board .selected { background: #30553f; border-color: #83c49a; }
+.cell-page #error { color: #ffb7bf; }
+.cell-page #result:empty { display: none; }
+@media (max-width: 640px) { .placement-layout { grid-template-columns: 1fr; } }

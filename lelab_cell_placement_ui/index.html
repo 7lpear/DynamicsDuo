@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>ACT Cell Placement · LeLab</title>
+    <link rel="stylesheet" href="/cell-placement/style.css">
+    <script type="module" src="/cell-placement/app.js"></script>
+  </head>
+  <body class="cell-page">
+    <main>
+      <a href="/" class="back">← LeLab</a>
+      <h1>ACT Cell Placement</h1>
+      <p>로봇과 체크포인트를 선택하고, 보드에서 큐브를 놓을 칸을 누르세요.</p>
+      <div class="placement-layout">
+        <form id="settings" class="card">
+          <h2>추론 설정</h2>
+          <fieldset id="options">
+            <label>로봇 <select id="robot" required></select></label>
+            <label>모델 <select id="job" required></select></label>
+            <label>체크포인트 <select id="step" required></select></label>
+            <div class="number-options">
+              <label>시도 시간 (초) <input id="seconds" type="number" min="1" max="120" value="25" required></label>
+              <label>재시도 <input id="retries" type="number" min="0" max="5" value="0" required></label>
+            </div>
+            <label class="checkbox"><input id="return-home" type="checkbox" checked> 배치 시도 후 시작 자세로 복귀</label>
+          </fieldset>
+          <p id="compatibility" aria-live="polite"></p>
+          <button id="open" type="submit" disabled>세션 열기</button>
+        </form>
+        <section class="card" aria-labelledby="board-title">
+          <h2 id="board-title">목표 칸</h2>
+          <div id="board" class="board"></div>
+          <p id="state" role="status">세션을 열면 좌표를 선택할 수 있어요.</p>
+          <p id="device" hidden></p>
+          <p id="result" aria-live="polite"></p>
+          <button id="stop" type="button" disabled>정지 및 연결 종료</button>
+        </section>
+      </div>
+      <p id="error" role="alert"></p>
+    </main>
+  </body>
+</html>
